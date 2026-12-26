@@ -1,0 +1,250 @@
+import { groupItems, groupPatch, listOffset, validItem, itemData, type GroupItem } from './groupLayout.ts'
+import type { Edge, Node, Viewport, XYPosition } from '@xyflow/react'
+import { defaults, protocols, strategies, validSettings, type Settings } from './groups.ts'
+import { validRules, type Rule } from './rules.ts'
+
+export const catalog = {
+  input: {
+    name: '节点输入',
+    color: '#3784fa',
+    field: '数据源',
+    options: ['示例订阅', '示例订阅 B', '订阅链接', '节点文本'],
+  },
+  dedupe: {
+    name: '节点去重',
+    color: '#8854ef',
+    field: '去重依据',
+    options: ['完整连接配置', '服务器地址', '节点名称'],
+  },
+  filter: {
+    name: '节点筛选',
+    color: '#9a56e9',
+    field: '保留协议',
+    options: ['全部协议', ...protocols],
+  },
+  merge: { name: '节点合并', color: '#7059eb', field: '合并方式', options: ['顺序合并', '交替合并'] },
+  sort: {
+    name: '节点排序',
+    color: '#7066ed',
+    field: '排序方式',
+    options: ['名称升序', '名称降序', '按协议'],
+  },
+  group: { name: '代理组', color: '#087f96', field: '组策略', options: [...strategies] as string[] },
+  rule: { name: '规则', color: '#bf6925', field: '分流规则', options: ['启用', '停用'] },
+  output: {
+    name: '格式输出',
+    color: '#0cb585',
+    field: '目标格式',
+    options: ['Clash / Mihomo', 'Sing-box', 'Surge', 'Base64'],
+  },
+}
+export type Kind = keyof typeof catalog
+export type Data = {
+  kind: Kind
+  name: string
+  option: string
+  collapsed: boolean
+  group?: Settings
+  rules?: Rule[]
+  moreGroups?: GroupItem[]
+}
+export type Step = Node<Data, 'step'>
+export type Graph = { nodes: Step[]; edges: Edge[] }
+export type Draft = Graph & { title: string; viewport?: Viewport }
+export const storageKey = 'fluxforge.editor.v1'
+export const width = 254
+export const gap = 102
+
+export function step(kind: Kind, id: string, position: XYPosition): Step {
+  const spec = catalog[kind]
+  return {
+    id,
+    type: 'step',
+    position,
+    data: {
+      kind,
+      name: spec.name,
+      option: spec.options[0],
+      collapsed: false,
+      ...(kind === 'group' ? { group: { ...defaults } } : {}),
+      ...(kind === 'rule' ? { rules: [] } : {}),
+    },
+  }
+}
+export function link(source: string, target: string): Edge {
+  return { id: source + '->' + target, source, target, type: 'wire' }
+}
+export function initial(): Draft {
+  return {
+    title: '我的工作流',
+    nodes: (['input', 'dedupe', 'output'] as Kind[]).map((kind, i) =>
+      step(kind, kind, { x: i * (width + gap), y: 0 }),
+    ),
+    edges: [link('input', 'dedupe'), link('dedupe', 'output')],
+  }
+}
+export function clean(graph: Graph): Graph {
+  return {
+    nodes: graph.nodes.map(
+      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, rules } }) => ({
+        id,
+        type: 'step',
+        position: { x: position.x, y: position.y },
+        data: {
+          kind,
+          name,
+          option,
+          collapsed: !!collapsed,
+          ...(kind === 'rule'
+            ? {
+                rules: (rules ?? []).map(({ type, value, target, disabled, noResolve }) => ({
+                  type,
+                  value,
+                  target,
+                  ...(disabled && { disabled }),
+                  ...(noResolve && { noResolve }),
+                })),
+              }
+            : {}),
+          ...(kind === 'group'
+            ? {
+                group: itemData({ name, option, group: group! }).group,
+                ...(moreGroups?.length ? { moreGroups: moreGroups.map(itemData) } : {}),
+              }
+            : {}),
+        },
+      }),
+    ),
+    edges: graph.edges.map((e) => link(e.source, e.target)),
+  }
+}
+
+// 通过去重、合并等单元接入的来源也算已连接，避免再接一条绕过处理的边。
+export function upstreamInputs({ nodes, edges }: Graph, target: string) {
+  const parents = new Map<string, string[]>()
+  for (const edge of edges) {
+    const list = parents.get(edge.target) ?? []
+    list.push(edge.source)
+    parents.set(edge.target, list)
+  }
+  const visited = new Set([target])
+  for (const id of visited) {
+    for (const parent of parents.get(id) ?? []) visited.add(parent)
+  }
+  return nodes.filter((n) => n.data.kind === 'input' && visited.has(n.id)).map((n) => n.id)
+}
+
+export function connectionError({ nodes, edges }: Graph, source: string, target: string) {
+  const a = nodes.find((n) => n.id === source)
+  const b = nodes.find((n) => n.id === target)
+  if (!a || !b || a.data.kind === 'output' || b.data.kind === 'input') return '请选择有效的输入和输出端口'
+  if (edges.some((e) => e.source === source && e.target === target)) return '这两个节点已连接'
+  const visited = new Set([target])
+  for (const id of visited) {
+    if (id === source) return '无法连接，工作流中不能出现循环'
+    for (const edge of edges) if (edge.source === id) visited.add(edge.target)
+  }
+  if (!['merge', 'dedupe', 'group'].includes(b.data.kind) && edges.some((e) => e.target === target))
+    return '该输入已有连线，请先断开或使用合并节点'
+  return ''
+}
+
+export function restore(raw: string): Draft {
+  const draft: Draft = JSON.parse(raw)
+  const ids = new Set<string>()
+  if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges) || typeof draft.title !== 'string')
+    throw Error()
+  for (const node of draft.nodes) {
+    const { kind, option, name } = node.data
+    if (
+      !Object.hasOwn(catalog, kind) ||
+      !catalog[kind].options.includes(option) ||
+      (kind === 'rule' && !validRules(node.data.rules)) ||
+      (kind === 'group' && !validSettings(node.data.group!)) ||
+      (node.data.moreGroups !== undefined &&
+        (kind !== 'group' ||
+          !Array.isArray(node.data.moreGroups) ||
+          !node.data.moreGroups.every(validItem))) ||
+      typeof name !== 'string' ||
+      typeof node.id !== 'string' ||
+      !node.id ||
+      ids.has(node.id) ||
+      !Number.isFinite(node.position.x) ||
+      !Number.isFinite(node.position.y)
+    )
+      throw Error()
+    if (kind === 'input' && /^订阅输入(?: [0-9]+)?$/.test(name))
+      node.data.name = name.replace('订阅输入', catalog.input.name)
+    ids.add(node.id)
+  }
+  const checked: Graph = { nodes: draft.nodes, edges: [] }
+  for (const e of draft.edges) {
+    if (connectionError(checked, e.source, e.target)) throw Error()
+    checked.edges.push(e)
+  }
+  const v = draft.viewport
+  if (v && (![v.x, v.y, v.zoom].every(Number.isFinite) || v.zoom <= 0)) throw Error()
+  const graph = clean(checked),
+    merged = combineGroups(graph)
+  return {
+    ...merged,
+    title: draft.title,
+    viewport: graph !== merged ? undefined : v && { x: v.x, y: v.y, zoom: v.zoom },
+  }
+}
+
+// Old drafts can contain one node per group. Only combine a direct, unbranched run.
+export function combineGroups(graph: Graph): Graph {
+  const { nodes, edges } = graph
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  // 只有唯一上游时才折叠旧的串联组，保留汇入多路输入的边界。
+  const incoming = new Map<string, string | undefined>()
+  const outgoing = new Map<string, string[]>()
+  for (const e of edges) {
+    incoming.set(e.target, incoming.has(e.target) ? undefined : e.source)
+    const next = outgoing.get(e.source) ?? []
+    next.push(e.target)
+    outgoing.set(e.source, next)
+  }
+  const parent = (n: Step) => byId.get(incoming.get(n.id) ?? '')
+  const canJoin = (n?: Step) => n?.data.kind === 'group' && outgoing.get(n.id)?.length === 1
+  const replacements = new Map<string, Step>(),
+    owners = new Map<string, string>()
+  for (const first of nodes) {
+    if (first.data.kind !== 'group' || canJoin(parent(first))) continue
+    let last = first
+    const items = groupItems(first.data)
+    while (canJoin(last)) {
+      const child = byId.get(outgoing.get(last.id)![0])
+      if (child?.data.kind !== 'group' || parent(child) !== last) break
+      items.push(...groupItems(child.data))
+      owners.set(child.id, first.id)
+      last = child
+    }
+    const before = parent(first)
+    const after = byId.get(outgoing.get(last.id)?.[0] ?? '')
+    const vertical = before && first.position.x === before.position.x && first.position.y > before.position.y
+    if (first === last && !vertical) continue
+    const simple =
+      before &&
+      outgoing.get(before.id)?.length === 1 &&
+      outgoing.get(last.id)?.length === 1 &&
+      after?.data.kind === 'output'
+    const position = simple
+      ? { x: before.position.x + width + gap, y: before.position.y - listOffset(items.length) }
+      : first.position
+    replacements.set(first.id, { ...first, position, data: { ...first.data, ...groupPatch(items) } })
+    if (simple)
+      replacements.set(after.id, {
+        ...after,
+        position: { x: position.x + width + gap, y: before.position.y },
+      })
+  }
+  if (!replacements.size) return graph
+  return {
+    nodes: nodes.filter((n) => !owners.has(n.id)).map((n) => replacements.get(n.id) ?? n),
+    edges: edges
+      .filter((e) => !owners.has(e.target))
+      .map((e) => link(owners.get(e.source) ?? e.source, e.target)),
+  }
+}

@@ -1,0 +1,251 @@
+/// <reference types="vite/client" />
+import { groupItems } from './groupLayout'
+import { create } from 'zustand'
+import { current, useEditor, newWorkspaceId, openWorkspace, projectDraft } from './editor'
+import { identify, nodeSource, type Plan } from './workflowImport'
+import { Invalid, limit } from './codec'
+import { simulate, exportFile, type Results, type Source, type Sources, type Cache } from './simulate'
+
+const cache: Cache = new Map()
+// Development only. Keep the source in memory for local re-parsing across a Vite restart.
+const loadedText = new WeakMap<Source, string>()
+type Runtime = { sources: Sources; results: Results; paused: boolean; running: boolean }
+export const useRuntime = create<Runtime>(() => ({
+  sources: new Map(),
+  results: simulate(current(), new Map(), cache),
+  paused: false,
+  running: false,
+}))
+const get = useRuntime.getState
+const set = useRuntime.setState
+const inactive = new Map<string, Sources>()
+export function switchWorkflow(id: string) {
+  if (get().running || [...get().sources.values()].some((s) => s.busy))
+    return current().show('请等待当前导入完成')
+  openWorkspace(id)
+}
+export function importWorkflow(plan: Plan, text: string) {
+  if (plan.skipped || get().running || [...get().sources.values()].some((s) => s.busy)) return false
+  const id = newWorkspaceId()
+  if (plan.source) {
+    if (import.meta.hot) loadedText.set(plan.source, text)
+    inactive.set(id, new Map([['input', plan.source]]))
+  }
+  openWorkspace(id, plan.draft)
+  current().show('已创建工作流 · ' + plan.draft.title)
+  return true
+}
+function calculate(target?: string, force = false) {
+  const { sources, paused } = get()
+  set({ results: simulate(current(), sources, cache, target, !force && paused) })
+}
+useEditor.subscribe((s, old) => {
+  if (s.workspace !== old.workspace) {
+    inactive.set(old.workspace, get().sources)
+    cache.clear()
+    const sources = inactive.get(s.workspace) ?? new Map()
+    inactive.delete(s.workspace)
+    set({ sources, results: simulate(s, sources, cache) })
+    return
+  }
+  if (s.nodes === old.nodes && s.edges === old.edges) return
+  const sources = new Map(get().sources)
+  for (const [id, v] of sources)
+    if (!s.nodes.some((n) => n.id === id && n.data.option === v.mode)) sources.delete(id)
+  if (sources.size !== get().sources.size) set({ sources })
+  calculate()
+})
+function put(id: string, source: Source) {
+  set({ sources: new Map(get().sources).set(id, source) })
+  calculate()
+}
+export function changeInput(id: string, mode: string, raw: string) {
+  put(id, { mode, raw })
+}
+function parsedSource(mode: string, raw: string, text: string, workflow = false): Source {
+  if (workflow) {
+    const plan = identify(text, mode, raw)
+    if (!plan.source || plan.skipped) throw new Invalid(plan.skipped || '请导入节点配置')
+    if (import.meta.hot) loadedText.set(plan.source, text)
+    return plan.source
+  }
+  const source = nodeSource(text, mode, raw)
+  if (import.meta.hot) loadedText.set(source, text)
+  return source
+}
+
+if (import.meta.hot) {
+  const key = 'fluxforge.dev.reload'
+  let updating = false
+  import.meta.hot.on('vite:beforeFullReload', ({ path }) => {
+    if (path?.endsWith('.html') && path !== '/index.html') return
+    updating = true
+    window.setTimeout(() => {
+      updating = false
+    }, 3000)
+  })
+  import.meta.hot.on('vite:ws:disconnect', () => {
+    updating = true
+  })
+  // Only hand off on an actual dev-server reload, never on a test run or normal page refresh.
+  window.addEventListener('pagehide', () => {
+    if (!updating) return
+    const all = new Map(inactive).set(current().workspace, get().sources)
+    const entries = Array.from(all).flatMap(([workspace, sources]) =>
+      Array.from(sources, ([id, source]) => ({
+        workspace,
+        id,
+        mode: source.mode,
+        raw: source.raw,
+        text: source.raw === loadedText.get(source) ? undefined : loadedText.get(source),
+        parsed: !!source.rows,
+        error: source.error,
+      })),
+    )
+    if (!entries.length) return
+    try {
+      sessionStorage.setItem(key, JSON.stringify({ time: Date.now(), entries }))
+    } catch {
+      current().show('浏览器临时存储不可用，开发更新无法恢复输入')
+    }
+  })
+  try {
+    const saved = sessionStorage.getItem(key)
+    if (saved) {
+      sessionStorage.removeItem(key)
+      const { time, entries } = JSON.parse(saved)
+      const sources: Sources = new Map()
+      if (Date.now() - time < 60000 && Array.isArray(entries)) {
+        for (const { workspace = current().workspace, id, mode, raw, text, parsed, error } of entries) {
+          const active = workspace === current().workspace
+          const draft = active ? current() : projectDraft(workspace)
+          if (
+            typeof raw !== 'string' ||
+            !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)
+          )
+            continue
+          const target = active ? sources : (inactive.get(workspace) ?? new Map())
+          if (!active) inactive.set(workspace, target)
+          try {
+            target.set(
+              id,
+              parsed
+                ? parsedSource(
+                    mode,
+                    raw,
+                    text ?? raw,
+                    draft.nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
+                  )
+                : { mode, raw, error },
+            )
+          } catch (e) {
+            target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
+          }
+        }
+      }
+      if (sources.size) {
+        set({ sources })
+        calculate()
+        current().show('开发更新已恢复 ' + sources.size + ' 路输入')
+      }
+    }
+  } catch {
+    current().show('开发更新无法恢复临时输入')
+  }
+}
+export async function readInput(mode: string, raw: string, file?: File, signal?: AbortSignal) {
+  let text = raw
+  if (file) {
+    if (file.size > limit) throw new Invalid('文件超过 1 MiB 限制')
+    text = await file.text()
+  } else if (mode === '订阅链接') {
+    if (!/^https?:\/\/\S+$/i.test(text.trim())) throw new Invalid('请输入有效的 HTTP 或 HTTPS 订阅地址')
+    const resp = await fetch('/api/v1/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-FluxForge': 'local' },
+      body: JSON.stringify({ url: text.trim() }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(16000)]) : AbortSignal.timeout(16000),
+    })
+    if (!resp.ok) {
+      if ([400, 403, 422, 429].includes(resp.status))
+        throw new Invalid((await resp.text()).trim().slice(0, 80))
+      throw new Invalid('本机导入服务不可用，请检查 Go 服务')
+    }
+    if (!resp.headers.get('Content-Type')?.startsWith('text/plain')) throw new Invalid('本机导入服务未连接')
+    text = await resp.text()
+  }
+  return text
+}
+export async function loadSource(id: string, file?: File) {
+  const mode = current().nodes.find((n) => n.id === id)?.data.option
+  if (!mode || mode.startsWith('示例')) return
+  const old = get().sources.get(id)
+  if (old?.busy && !file) return
+  const task = { mode, raw: file ? '' : (old?.raw ?? ''), busy: true }
+  put(id, task)
+  try {
+    const text = await readInput(mode, task.raw, file)
+    if (get().sources.get(id) !== task) return
+    const source = parsedSource(
+      mode,
+      task.raw,
+      text,
+      current().nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
+    )
+    put(id, source)
+    if (get().paused) calculate(id)
+    current().show('已导入 ' + source.rows!.length + ' 条节点记录')
+  } catch (e) {
+    if (get().sources.get(id) !== task) return
+    const error = e instanceof Invalid ? e.message : '导入失败，请检查来源或本机服务'
+    put(id, { mode, raw: task.raw, error })
+    current().show(error)
+  }
+}
+export function pause() {
+  set({ paused: !get().paused })
+  calculate()
+}
+export function single(id: string) {
+  calculate(id)
+  if (!get().paused) calculate()
+  current().show(get().results.get(id)?.issue || '单步运行完成')
+}
+export async function run() {
+  if (get().running) return
+  set({ running: true })
+  try {
+    const { nodes } = current()
+    const pending = nodes.filter(
+      (n) => n.data.kind === 'input' && !n.data.option.startsWith('示例') && !get().sources.get(n.id)?.rows,
+    )
+    for (const n of pending) if (get().sources.get(n.id)?.raw) await loadSource(n.id)
+    calculate(undefined, true)
+    const outputs = current().nodes.filter((n) => n.data.kind === 'output')
+    const count = outputs.filter((n) => !get().results.get(n.id)?.issue).length
+    current().show(
+      !outputs.length
+        ? '请添加输出节点'
+        : count === outputs.length
+          ? '运行完成 · ' + count + ' 个输出节点'
+          : '部分输出未就绪，请查看运行日志',
+    )
+  } finally {
+    set({ running: false })
+  }
+}
+export function download(id: string) {
+  const node = current().nodes.find((n) => n.id === id && n.data.kind === 'output')
+  const result = get().results.get(id)
+  if (!node || !result || result.issue) return current().show('请先完成工作流运行')
+  if (result.sample) return current().show('请点击节点输入，导入真实节点后下载')
+  const sing = node.data.option === 'Sing-box'
+  const file = exportFile(result, node.data.option)
+  const url = URL.createObjectURL(new Blob([file], { type: sing ? 'application/json' : 'application/yaml' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = sing ? 'fluxforge-sing-box.json' : 'fluxforge-mihomo.yaml'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+  current().show('已生成 ' + result.after.length + ' 条配置，请妥善保管文件')
+}

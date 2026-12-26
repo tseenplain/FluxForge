@@ -1,0 +1,305 @@
+.listCount {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+.groupRows {
+  padding: 9px 11px 8px;
+}
+.groupScroll {
+  max-height: 178px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.groupLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 5px;
+  min-height: 35px;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text);
+}
+.groupLine > span {
+  width: 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.groupLine > strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.groupLine > .memberCount {
+  width: auto;
+  white-space: nowrap;
+  color: var(--sub);
+}
+.card .groupLine {
+  gap: 4px;
+}
+.card .groupLine .lucide {
+  display: none;
+}
+.groupLine > small {
+  font-size: 10px;
+  color: var(--sub);
+  background: var(--soft);
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.groupLine svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.groupLine[aria-pressed='true'],
+.groupLine[aria-pressed='true']:hover {
+  background: var(--light);
+  color: var(--focus);
+}
+.groupLine:focus-visible {
+  outline-offset: -2px;
+}
+.groupRows .listAdd {
+  width: 100%;
+  border: 1px dashed var(--dot);
+  padding: 6px;
+  margin-top: 6px;
+  color: var(--focus);
+  font-size: 12px;
+  font-weight: 500;
+}
+.listAdd svg.lucide,
+.editGroupTitle svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.panelRows {
+  padding: 9px 0 0;
+}
+.panelRows .groupScroll {
+  max-height: 145px;
+}
+.panelRows input[type='search'] {
+  margin: 0 0 7px;
+  height: 32px;
+  font-size: 12px;
+}
+.editGroupTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+}
+.editGroupTitle button {
+  color: var(--sub);
+  font-size: 12px;
+  gap: 4px;
+  font-weight: 400;
+}
+.editGroupTitle button:hover {
+  color: #d4483a;
+}
+.editGroupTitle + label {
+  margin-top: 10px;
+}
+.editGroupTitle .editMembers,
+.editGroupTitle .editMembers:hover,
+.inspector .resetMembers {
+  color: var(--focus);
+  padding: 5px 8px;
+  font-weight: 550;
+  font-size: 12px;
+  background: var(--light);
+}
+.inspector .resetMembers {
+  margin-top: 8px;
+}
+.memberActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0;
+}
+.memberActions button {
+  padding: 5px 8px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.memberActions button:first-child {
+  margin-right: auto;
+}
+.memberActions [aria-pressed='true'] {
+  color: var(--focus);
+  background: var(--light);
+}
+.memberList {
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.memberPicker .memberList label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  padding: 10px;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--text);
+  border-radius: 6px;
+}
+.memberList label:hover {
+  background: var(--soft);
+}
+.memberPicker input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--orange);
+}
+.memberList span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.memberList small {
+  margin-left: auto;
+  color: var(--sub);
+}
+.memberList p {
+  text-align: center;
+  padding: 24px;
+}
+.memberPicker footer .publish {
+  width: auto;
+  margin: 0;
+}
+.inputConnections {
+  font-size: 12px;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 10px;
+}
+.inputConnections summary {
+  padding: 8px 0;
+  font-weight: 550;
+  cursor: pointer;
+}
+.inputConnections p {
+  margin: 0 0 6px;
+}
+.inputConnections > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.inputConnections span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inputConnections small,
+.memberList .memberSource {
+  font-size: 11px;
+  color: var(--sub);
+}
+.inputConnections button {
+  color: var(--focus);
+  padding: 4px 6px;
+  gap: 2px;
+}
+.inputConnections button svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+.memberList .memberSource {
+  margin-left: auto;
+  max-width: 34%;
+  flex-shrink: 0;
+}
+.memberSource + small {
+  margin-left: 0;
+  min-width: 48px;
+  text-align: right;
+}
+.groupInputs {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  margin-top: 9px;
+  padding: 8px;
+  font-size: 12px;
+}
+.groupInputs > div,
+.inspector .groupInputs label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 4px;
+}
+.groupInputs button {
+  margin-left: auto;
+  color: var(--focus);
+  font-size: 12px;
+}
+.inspector .groupInputs label {
+  border-radius: 6px;
+  cursor: pointer;
+}
+.groupInputs label:hover {
+  background: var(--soft);
+}
+.groupInputs label:has(:checked) {
+  background: var(--light);
+  color: var(--text);
+}
+.groupInputs input[type='checkbox'] {
+  margin: 0;
+  padding: 0;
+  flex: none;
+  height: 15px;
+  width: 15px;
+  accent-color: var(--orange);
+}
+.groupInputs label span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.groupInputs small {
+  flex: none;
+  margin-left: auto;
+  color: var(--sub);
+}
+.groupInputs p {
+  margin: 6px 4px 0;
+  line-height: 1.55;
+}

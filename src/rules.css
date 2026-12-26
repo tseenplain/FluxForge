@@ -1,0 +1,213 @@
+.ruleDialog.workflowImport {
+  width: min(800px, 95vw);
+  padding: 22px;
+}
+.ruleDialog .ruleToolbar,
+.ruleLine,
+.ruleProbe,
+.ruleSummary,
+.ruleTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ruleDialog .ruleToolbar {
+  margin: 16px 0 10px;
+}
+.ruleToolbar button,
+.ruleLine button:not(.ruleTitle) {
+  padding: 7px;
+  color: var(--sub);
+}
+.ruleToolbar button[aria-pressed='true'],
+.ruleToolbar button:last-child:not([aria-pressed]) {
+  background: var(--light);
+  color: var(--focus);
+  font-weight: 600;
+}
+.ruleToolbar button:last-child:not([aria-pressed]) {
+  margin-left: auto;
+}
+.ruleList {
+  max-height: 48dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ruleRow {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
+.ruleRow.selected {
+  border-color: var(--orange);
+}
+.ruleLine > span {
+  color: var(--muted);
+  cursor: grab;
+  display: flex;
+}
+.ruleTitle {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.ruleTitle span,
+.ruleTitle strong,
+.ruleSummary strong,
+.ruleSummary span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ruleTitle small,
+.ruleSummary span:first-child {
+  color: var(--muted);
+  width: 21px;
+  flex: none;
+}
+.ruleTitle b,
+.ruleSummary b {
+  font-size: 11px;
+  color: var(--sub);
+  background: var(--soft);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+.ruleTitle strong,
+.ruleSummary strong {
+  color: var(--focus);
+  margin-left: auto;
+  max-width: 34%;
+  font-weight: 550;
+}
+.ruleLine:has(> input:not(:checked)) .ruleTitle {
+  opacity: 0.5;
+}
+.ruleDialog input[type='checkbox'] {
+  margin: 0;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--orange);
+  flex: none;
+}
+.ruleFields {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.2fr;
+  gap: 10px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--border);
+}
+.ruleDialog .ruleFields label {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+}
+.ruleDialog .ruleFields .noResolve {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  grid-column: 1/-1;
+}
+.ruleFields input:disabled {
+  opacity: 0.65;
+}
+.ruleDialog textarea {
+  height: 36dvh;
+  font:
+    13px/1.8 Consolas,
+    monospace;
+}
+.ruleDialog footer span {
+  margin-right: auto;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ruleDialog footer .publish {
+  width: auto;
+  margin: 0;
+}
+.rulePreview {
+  padding: 0 22px 14px;
+  font-size: 13px;
+}
+.ruleProbe {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.ruleProbe strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ruleProbe input {
+  width: min(300px, 45%);
+  background: var(--soft);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+}
+.ruleProbe span {
+  color: var(--sub);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ruleSummary {
+  padding: 9px;
+  border-bottom: 1px solid var(--border);
+}
+.ruleSummary.hit {
+  background: var(--light);
+  box-shadow: inset 3px 0 var(--orange);
+}
+@media (max-width: 630px) {
+  .ruleDialog.workflowImport {
+    padding: 13px;
+  }
+  .ruleFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ruleFields label:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .ruleLine {
+    gap: 2px;
+  }
+  .ruleLine button:not(.ruleTitle) {
+    padding: 4px;
+  }
+  .ruleRow {
+    padding: 5px;
+  }
+  .ruleTitle {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .ruleTitle small,
+  .ruleLine > span {
+    display: none;
+  }
+  .ruleTitle strong {
+    max-width: 100%;
+    margin: 0;
+  }
+  .ruleTitle span {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .rulePreview {
+    padding: 0 8px;
+  }
+  .ruleProbe input {
+    flex: 1;
+    min-width: 120px;
+  }
+}

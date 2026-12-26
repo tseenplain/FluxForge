@@ -1,0 +1,331 @@
+.viewSwitch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  background: var(--soft);
+  border: 1px solid var(--border);
+  padding: 2px;
+  border-radius: 8px;
+  margin-right: 8px;
+}
+.viewSwitch .icon {
+  height: 25px;
+  width: 32px;
+  border-radius: 5px;
+}
+.viewSwitch .icon.active,
+.viewSwitch .icon.active:hover {
+  background: var(--surface);
+  color: var(--focus);
+  box-shadow: 0 1px 3px #18223e1c;
+}
+.proxyResults {
+  background: var(--canvas);
+  flex: 1;
+}
+.proxyView {
+  padding: 0 22px 14px;
+  max-width: 1800px;
+  margin: auto;
+}
+.proxyTools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 42px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.proxyTools strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.proxyTools small {
+  font-size: 12px;
+  color: var(--muted);
+  border-left: 1px solid var(--border);
+  padding-left: 13px;
+}
+.proxyTools button {
+  margin-left: auto;
+  padding: 4px 7px;
+  gap: 5px;
+}
+.proxyTools button:hover,
+.proxyJump:hover {
+  color: var(--focus);
+}
+.proxyTools .search {
+  display: none;
+}
+.proxyView svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.proxySection {
+  background: var(--surface);
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  margin-bottom: 9px;
+  overflow: hidden;
+}
+.proxySection.plain {
+  background: none;
+  border: 0;
+}
+.proxyHeading {
+  display: flex;
+  align-items: center;
+}
+.proxyHeading:has([aria-current='true']) {
+  box-shadow: inset 3px 0 var(--orange);
+  background: var(--light);
+}
+.proxyEdit {
+  flex: none;
+  margin-right: 6px;
+  padding: 7px;
+  color: var(--sub);
+}
+.proxyEdit:hover {
+  color: var(--focus);
+}
+.proxyHead {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 14px;
+  justify-content: flex-start;
+  gap: 10px;
+  border-radius: 0;
+  scroll-margin-top: 6px;
+}
+.proxyHead:disabled {
+  opacity: 1;
+}
+.proxyHead:focus-visible,
+.proxyBody:focus-visible {
+  outline-offset: -2px;
+}
+.strategyIcon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+  color: #138e83;
+  background: #17b69f18;
+}
+.strategyIcon.manual {
+  color: #527be0;
+  background: #6283ea1a;
+}
+.proxyHead strong,
+.proxyChoice,
+.proxyDetails strong,
+.proxyDetails span span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.proxyHead strong {
+  text-align: left;
+  font-weight: 600;
+}
+.proxyCount {
+  flex: none;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.strategyText,
+.proxyChoice {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sub);
+}
+.proxyChoice {
+  margin-left: auto;
+  max-width: 38%;
+}
+.proxyChoice svg {
+  vertical-align: middle;
+  color: var(--focus);
+  margin-right: 5px;
+}
+.proxyHead > svg:last-child {
+  margin-left: 3px;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.proxyHead[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.proxyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
+  gap: 9px;
+  padding: 4px 13px 13px;
+}
+.plain .proxyGrid {
+  padding: 0;
+}
+.proxyTile {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+}
+.proxyTile:has(button):hover {
+  border-color: color-mix(in srgb, var(--orange) 65%, var(--border));
+}
+.proxyTile.picked {
+  background: var(--light);
+  border-color: var(--orange);
+  box-shadow: inset 3px 0 var(--orange);
+}
+.proxyBody {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1;
+  gap: 11px;
+  text-align: left;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.proxyBody:hover:not(:disabled) {
+  background: transparent;
+}
+.proxyBody > svg {
+  color: var(--muted);
+  flex: none;
+}
+.proxyDetails {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.proxyDetails strong {
+  font-weight: 550;
+  font-size: 13px;
+}
+.proxyDetails > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 17px;
+  height: 17px;
+}
+.proxyDetails b {
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.proxyDetails .badge {
+  padding: 0 5px;
+  font-size: 10px;
+  border-radius: 4px;
+}
+.proxyBody .proxyCheck {
+  color: var(--focus);
+  margin-left: auto;
+  stroke-width: 2.5;
+}
+.proxyJump {
+  width: 26px;
+  height: 28px;
+  flex: none;
+  margin-right: 6px;
+  color: var(--sub);
+}
+@media (max-width: 1090px) {
+  .preview .example:has(+ .viewSwitch) {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .proxyTools .search {
+    display: flex;
+    flex: 1;
+    max-width: 240px;
+    background: var(--surface);
+    height: 27px;
+    min-width: 0;
+  }
+  .proxyTools small {
+    display: none;
+  }
+  .proxyView {
+    padding: 0 10px 10px;
+  }
+  .proxyGrid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 166px), 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .preview .viewSwitch {
+    margin: 0 3px;
+  }
+  .proxyGrid {
+    padding: 4px 7px 8px;
+    gap: 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .proxyHead {
+    padding: 8px;
+    gap: 6px;
+  }
+  .proxyHead strong {
+    font-size: 12px;
+  }
+  .proxyBody {
+    gap: 6px;
+    padding: 9px 7px;
+  }
+  .proxyDetails strong {
+    font-size: 12px;
+  }
+  .proxyBody > svg:not(.proxyCheck) {
+    display: none;
+  }
+  .proxyTools {
+    gap: 7px;
+    height: 39px;
+  }
+  .proxyTools span,
+  .strategyText {
+    display: none;
+  }
+  .proxyTools button {
+    padding: 3px 0;
+    font-size: 11px;
+  }
+  .proxyChoice {
+    font-size: 11px;
+    max-width: 32%;
+  }
+  .proxyJump {
+    margin-right: 2px;
+  }
+  .proxyTools strong {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 420px) {
+  .preview .tabs:has(.viewSwitch) button:not(.icon) {
+    font-size: 11px;
+    margin: 0 1px;
+  }
+  .preview .tabs:has(.viewSwitch) {
+    gap: 2px;
+  }
+}

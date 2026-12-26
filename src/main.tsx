@@ -1,0 +1,430 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Background,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  SelectionMode,
+  useReactFlow,
+  useViewport,
+  BackgroundVariant,
+} from '@xyflow/react'
+import {
+  CircleHelp,
+  CloudCheck,
+  CloudOff,
+  Hand,
+  Maximize,
+  Minus,
+  Monitor,
+  Moon,
+  MousePointer2,
+  Play,
+  Plus,
+  Redo2,
+  Sun,
+  Undo2,
+  Download,
+  FileInput,
+  ChevronDown,
+  Workflow,
+  X,
+  Pencil,
+  Check,
+  Map as MapIcon,
+} from 'lucide-react'
+import '@xyflow/react/dist/style.css'
+import './style.css'
+import { download, pause, run, useRuntime, switchWorkflow } from './runtime'
+import { WorkflowImport } from './ImportDialog'
+import { hasPendingImport } from './importRecovery'
+import { catalog, type Kind, type Step } from './model'
+import { current, dismiss, inspectNode, select, projectList, update, useEditor } from './editor'
+import { Card, IconButton, Inspector, Library, Menu, openMenu, PreviewContext, Wire, StepList } from './parts'
+import { Preview } from './Preview'
+
+const nodeTypes = { step: Card },
+  edgeTypes = { wire: Wire }
+const modes = ['跟随系统', '浅色', '深色']
+const themeIcons = [Monitor, Sun, Moon]
+const fitOptions = { padding: 0.16, maxZoom: 1 }
+function readTheme() {
+  try {
+    return Math.max(0, modes.indexOf(localStorage.getItem('ff-theme') ?? ''))
+  } catch {
+    return 0
+  }
+}
+function App() {
+  const s = useEditor()
+  const flow = useReactFlow<Step>()
+  const { zoom } = useViewport()
+  const [theme, setTheme] = useState(readTheme)
+  const [popup, setPopup] = useState(() => (hasPendingImport() ? 'import' : ''))
+  const [pan, setPan] = useState(false)
+  const [list, setList] = useState(() => matchMedia('(max-width:720px)').matches)
+  useEffect(() => {
+    const media = matchMedia('(max-width:720px)')
+    function sync() {
+      setList(media.matches)
+    }
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  const [map, setMap] = useState(true)
+  const { running, results, paused } = useRuntime()
+  const [editing, setEditing] = useState(false)
+
+  const focus = s.nodes.find((n) => n.id === s.inspect)
+  const Theme = themeIcons[theme]
+  function fit() {
+    flow.fitView({ ...fitOptions, duration: 220 })
+  }
+  useEffect(() => {
+    if (!s.fit) return
+    const id = window.setTimeout(() => flow.fitView({ ...fitOptions, duration: 220 }), 70)
+    return () => clearTimeout(id)
+  }, [s.fit, flow])
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const sync = () =>
+      (document.documentElement.dataset.theme = theme === 2 || (!theme && media.matches) ? 'dark' : 'light')
+    sync()
+    media.addEventListener('change', sync)
+    try {
+      localStorage.setItem('ff-theme', modes[theme])
+    } catch {
+      current().show('主题仅本次生效')
+    }
+    return () => media.removeEventListener('change', sync)
+  }, [theme])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        dismiss()
+        setPopup('')
+        return
+      }
+      if ((e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return
+      const editor = current(),
+        k = e.key.toLowerCase()
+      if (e.ctrlKey || e.metaKey) {
+        if (!['c', 'v', 'z', 'y', 'a'].includes(k)) return
+        e.preventDefault()
+        if (k === 'a') update({ nodes: editor.nodes.map((n) => ({ ...n, selected: true })) })
+        if (k === 'c') editor.copy()
+        if (k === 'v') editor.paste()
+        if (k === 'y' || k === 'z') editor.history(k === 'y' || e.shiftKey ? 'redo' : 'undo')
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        editor.remove()
+      } else if (k === 'v') setPan(false)
+      else if (k === 'h') setPan(true)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  function saveFile() {
+    const output = s.nodes.filter((n) => n.data.kind === 'output')
+    const active = output.find((n) => n.id === s.inspect) ?? output.find((n) => n.selected)
+    if (!active && output.length !== 1) return s.show('请先选择一个输出节点')
+    const id = (active ?? output[0]).id
+    if (results.get(id)?.sample) {
+      const input = s.nodes.find((n) => n.data.kind === 'input' && n.data.option.startsWith('示例'))
+      if (input) {
+        select(input.id)
+        inspectNode(input.id)
+      }
+    }
+    download(id)
+  }
+  return (
+    <PreviewContext.Provider value={{ results, running }}>
+      <main
+        onPointerDown={(e) => {
+          const t = e.target as HTMLElement
+          if (!t.closest('.menu') && s.menu) update({ menu: undefined })
+          if (!t.closest('.themes,.projects,.workflowImport')) setPopup('')
+        }}
+      >
+        <header>
+          <div className="brand">
+            <img src="/forge.svg" alt="" />
+            <span>FluxForge</span>
+          </div>
+          <i />
+          <Workflow className="workIcon" />
+          {editing ? (
+            <input
+              className="titleInput"
+              autoFocus
+              maxLength={36}
+              defaultValue={s.title}
+              onFocus={(e) => e.target.select()}
+              onBlur={(e) => {
+                update({ title: e.target.value.trim() || s.title })
+                setEditing(false)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') setEditing(false)
+              }}
+            />
+          ) : (
+            <button className="title" onClick={() => setEditing(true)} title="重命名工作流">
+              <b>{s.title}</b>
+              <Pencil size={13} />
+            </button>
+          )}
+          <div className="projects">
+            <IconButton tip="切换工作流" onClick={() => setPopup(popup === 'projects' ? '' : 'projects')}>
+              <ChevronDown />
+            </IconButton>
+            {popup === 'projects' && (
+              <div className="panel projectMenu">
+                {projectList().map((p) => (
+                  <button
+                    key={p.id}
+                    aria-pressed={s.workspace === p.id}
+                    onClick={() => {
+                      setPopup('')
+                      switchWorkflow(p.id)
+                    }}
+                  >
+                    <Workflow />
+                    <span>{p.title}</span>
+                    {s.workspace === p.id && <Check />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <span className="saved">
+            {s.saved ? <CloudCheck /> : <CloudOff />}
+            {s.saved ? '已保存到本地' : '本地保存失败'}
+          </span>
+          <span className="flex" />
+          <button
+            className="action importFlow"
+            aria-label="导入工作流"
+            title="导入工作流"
+            disabled={running}
+            onClick={() => {
+              dismiss()
+              setPopup('import')
+            }}
+          >
+            <FileInput />
+            <span>导入工作流</span>
+          </button>
+          <div className="themes">
+            <IconButton tip={'切换主题 · ' + modes[theme]} onClick={() => setPopup(popup ? '' : 'theme')}>
+              <Theme />
+            </IconButton>
+            {popup === 'theme' && (
+              <div className="panel themeMenu">
+                {modes.map((m, i) => {
+                  const Mode = themeIcons[i]
+                  return (
+                    <button
+                      key={m}
+                      onClick={() => {
+                        setTheme(i)
+                        setPopup('')
+                      }}
+                    >
+                      <Mode />
+                      {m}
+                      {i === theme && <Check />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+          <IconButton cls="help" tip="编辑器帮助" onClick={() => setPopup('help')}>
+            <CircleHelp />
+          </IconButton>
+          <i />
+          <button className="autoMode" title="切换自动重算" onClick={pause}>
+            {paused ? '手动重算' : '自动重算'}
+          </button>
+          <button className="action run" title="运行当前工作流" disabled={running} onClick={run}>
+            <Play size={16} />
+            {running ? '运行中' : '运行'}
+          </button>
+          <button className="action publish" title="下载输出节点配置" onClick={saveFile}>
+            <Download size={16} />
+            下载
+          </button>
+        </header>
+        <div
+          className={'stage ' + (list ? 'listMode' : '')}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const kind = e.dataTransfer.getData('application/fluxforge')
+            if (Object.hasOwn(catalog, kind))
+              s.add(
+                kind as Kind,
+                flow.screenToFlowPosition({ x: e.clientX - 90 * zoom, y: e.clientY - 35 * zoom }),
+              )
+          }}
+        >
+          <ReactFlow<Step>
+            key={s.workspace}
+            nodes={s.nodes}
+            edges={s.edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={s.changeNodes}
+            onEdgesChange={s.changeEdges}
+            onNodeDragStart={s.checkpoint}
+            onSelectionDragStart={s.checkpoint}
+            onConnect={(c) => s.connect(c.source, c.target)}
+            onNodeClick={(e, n) => {
+              if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                inspectNode(n.id)
+              }
+            }}
+            onPaneClick={dismiss}
+            onPaneContextMenu={(e) => openMenu(e)}
+            onNodeContextMenu={(e, n) => openMenu(e, n.id)}
+            onSelectionContextMenu={(e, nodes) => openMenu(e, nodes[0]?.id)}
+            onEdgeContextMenu={(e, edge) => {
+              select('')
+              update({ edges: s.edges.map((a) => ({ ...a, selected: a.id === edge.id })) })
+              openMenu(e)
+            }}
+            onMoveEnd={(_, viewport) => update({ viewport })}
+            defaultViewport={s.viewport}
+            fitView={!s.viewport}
+            fitViewOptions={fitOptions}
+            minZoom={0.18}
+            maxZoom={2}
+            selectionOnDrag={!pan}
+            selectionMode={SelectionMode.Partial}
+            panOnDrag={pan ? true : [1, 2]}
+            nodesDraggable={!pan}
+            multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
+            deleteKeyCode={null}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1.25} color="var(--dot)" />
+            {map && !focus && (
+              <MiniMap
+                pannable
+                zoomable
+                nodeColor={(n) => catalog[(n as Step).data.kind].color}
+                nodeBorderRadius={9}
+                maskColor="var(--mask)"
+                bgColor="var(--surface)"
+              />
+            )}
+          </ReactFlow>
+          {list && <StepList />}
+          <button
+            className="panel switchView"
+            onClick={() => {
+              dismiss()
+              setList(!list)
+            }}
+          >
+            <Workflow />
+            {list ? '画布' : '步骤'}
+          </button>
+          <div className="panel rail">
+            <IconButton
+              cls="add"
+              tip="添加单元"
+              onClick={() => {
+                dismiss()
+                update({ library: !s.library })
+              }}
+            >
+              <Plus size={22} />
+            </IconButton>
+            <i />
+            <IconButton tip="选择 (V)" active={!pan} onClick={() => setPan(false)}>
+              <MousePointer2 />
+            </IconButton>
+            <IconButton tip="平移 (H)" active={pan} onClick={() => setPan(true)}>
+              <Hand />
+            </IconButton>
+            <i />
+            <IconButton tip="撤销 (Ctrl Z)" disabled={!s.undo.length} onClick={() => s.history('undo')}>
+              <Undo2 />
+            </IconButton>
+            <IconButton tip="重做 (Ctrl Y)" disabled={!s.redo.length} onClick={() => s.history('redo')}>
+              <Redo2 />
+            </IconButton>
+          </div>
+          <div className="panel zoom">
+            <IconButton tip="缩小" onClick={() => flow.zoomOut()}>
+              <Minus />
+            </IconButton>
+            <button title="恢复 100%" onClick={() => flow.zoomTo(1)}>
+              {Math.round(zoom * 100)}%
+            </button>
+            <IconButton tip="放大" onClick={() => flow.zoomIn()}>
+              <Plus />
+            </IconButton>
+            <i />
+            <IconButton tip="适应画布" onClick={fit}>
+              <Maximize />
+            </IconButton>
+            <IconButton tip="切换小地图" onClick={() => setMap(!map)}>
+              <MapIcon />
+            </IconButton>
+          </div>
+          {!s.nodes.length && (
+            <button className="empty action" onClick={() => update({ library: true })}>
+              <Plus />
+              添加第一个节点
+            </button>
+          )}
+          {s.library && <Library />}
+          {focus && <Inspector node={focus} key={focus.id} />}
+        </div>
+        <Preview key={s.workspace} />
+        {popup === 'import' && <WorkflowImport close={() => setPopup('')} />}
+        <Menu />
+        {s.toast && (
+          <div role="status" className="toast">
+            {s.toast}
+          </div>
+        )}
+        {popup === 'help' && (
+          <div className="veil">
+            <section className="panel dialog" role="dialog">
+              <h3>
+                画布快捷键
+                <IconButton tip="关闭" onClick={() => setPopup('')}>
+                  <X />
+                </IconButton>
+              </h3>
+              <p>拖动端口连接节点，点击连线中间的加号插入处理单元。右键可断开连线。</p>
+              <p>
+                节点左进右出。点击「添加代理组」可连续追加，点列表中的一行编辑名称、策略和成员。选择「仅上游组」可引用排在前面的组。
+              </p>
+              <p>V 选择 · H 平移 · 滚轮缩放 · Shift 多选</p>
+              <p>在格式输出前添加「规则」，可按域名和 IP 网段分流。在规则预览中输入地址即可模拟匹配。</p>
+              <p>Ctrl + C / V 复制粘贴 · Ctrl + Z / Y 撤销重做</p>
+              <p>Delete 删除 · Esc 关闭面板</p>
+              <p>
+                V0.2 支持文本、文件与 HTTP / HTTPS
+                订阅导入。点击输入切换来源，点击输出选择下载格式。真实输入仅在本页有效。
+              </p>
+            </section>
+          </div>
+        )}
+      </main>
+    </PreviewContext.Provider>
+  )
+}
+createRoot(document.getElementById('root')!).render(
+  <ReactFlowProvider>
+    <App />
+  </ReactFlowProvider>,
+)

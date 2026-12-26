@@ -1,0 +1,251 @@
+.projects {
+  position: relative;
+}
+.projectMenu {
+  top: 41px;
+  left: -60px;
+  width: 236px;
+  padding: 6px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.projectMenu button {
+  display: flex;
+  width: 100%;
+  padding: 10px;
+  gap: 9px;
+  justify-content: flex-start;
+  color: var(--sub);
+  font-size: 13px;
+}
+.projectMenu span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  text-align: left;
+}
+.projectMenu [aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--focus);
+}
+.workflowImport {
+  width: min(520px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  margin: auto;
+  padding: 23px 25px 20px;
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.workflowImport::backdrop {
+  background: #10182755;
+  backdrop-filter: blur(3px);
+}
+.importWorkflowDialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.importWorkflowDialog .importContent {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 3px 3px;
+  scrollbar-width: thin;
+}
+.importWorkflowDialog:has(.importSummary) textarea {
+  height: 80px;
+}
+.importWorkflowDialog:has(.importSummary) .importModes {
+  margin: 12px 0;
+}
+.importWorkflowDialog > .importHeading,
+.importWorkflowDialog > footer {
+  flex: none;
+}
+.workflowImport .importHeading,
+.workflowImport footer,
+.importModes,
+.importSummary strong,
+.importSteps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.importHeading {
+  justify-content: space-between;
+}
+.workflowImport h2 {
+  font-size: 19px;
+  font-weight: 650;
+  margin: 0;
+}
+.workflowImport p {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.7;
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+}
+.importModes {
+  margin: 18px 0;
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 10px;
+  gap: 3px;
+}
+.importModes button {
+  flex: 1;
+  min-width: 0;
+  height: 35px;
+  color: var(--sub);
+}
+.importModes [aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 600;
+}
+.workflowImport label {
+  display: block;
+  color: var(--sub);
+}
+.workflowImport input,
+.workflowImport textarea {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 12px;
+}
+.workflowImport textarea {
+  resize: vertical;
+  height: 128px;
+  line-height: 1.6;
+  outline-color: var(--orange);
+}
+.workflowImport .dropFile {
+  position: relative;
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  gap: 8px;
+  border: 1px dashed var(--muted);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  padding: 24px 10px;
+}
+.dropFile b {
+  max-width: 100%;
+}
+.dropFile:focus-within,
+.dropFile:hover {
+  border-color: var(--orange);
+  background: var(--soft);
+}
+.workflowImport .dropFile input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  height: 100%;
+  margin: 0;
+}
+.dropFile svg {
+  color: var(--focus);
+  width: 26px;
+  height: 26px;
+}
+.importSummary {
+  background: var(--soft);
+  border-radius: 11px;
+  padding: 14px;
+  margin: 14px 0;
+  line-height: 1.6;
+}
+.importSummary strong {
+  margin-bottom: 4px;
+}
+.importSummary strong svg {
+  color: #0ca78a;
+}
+.importRules {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.importRules summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--focus);
+}
+.importRules[open] {
+  padding-bottom: 3px;
+}
+.importSteps {
+  gap: 5px;
+  flex-wrap: wrap;
+  max-height: 116px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.importSteps span {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 3px 7px;
+  overflow-wrap: anywhere;
+}
+.workflowImport footer {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.workflowImport [role='alert'] {
+  color: #df5947;
+  margin: 12px 0;
+}
+@media (max-width: 1090px) {
+  header .saved {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  header .importFlow span {
+    display: none;
+  }
+  header .importFlow {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 520px) {
+  .workflowImport {
+    padding: 16px;
+  }
+  .importModes button {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .importModes svg {
+    display: none;
+  }
+  header .projects .icon {
+    width: 23px;
+  }
+  header .brand img {
+    width: 27px;
+  }
+  header .title {
+    padding: 0;
+  }
+  header .themes .icon {
+    width: 25px;
+  }
+}

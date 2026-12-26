@@ -1,0 +1,15 @@
+# Allow only the inputs needed for the image. Ignore local dependencies,
+# build output, Git history, .env files, tools and verification logs.
+**
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!src/
+!src/**
+!public/
+!public/**
+!server/
+!server/go.mod
+!server/*.go

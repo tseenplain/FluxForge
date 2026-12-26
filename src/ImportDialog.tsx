@@ -79,7 +79,7 @@ export function WorkflowImport({ close }: { close: () => void }) {
       setResult({ plan, text, sourceMode, raw })
     } catch (e) {
       if (!controller.signal.aborted)
-        setError(e instanceof Invalid ? e.message : '读取失败，请检查文件、订阅地址或本机导入服务')
+        setError(e instanceof Invalid ? e.message : '读取失败，请检查文件、订阅地址或导入服务')
     } finally {
       if (!controller.signal.aborted) setBusy(false)
     }

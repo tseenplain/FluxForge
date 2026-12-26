@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -94,6 +96,8 @@ func TestRestrictions(t *testing.T) {
 	}
 }
 func TestLocal(t *testing.T) {
+	origins, _ := parseOrigins("")
+	handle := importer{origins: origins}.handle
 	r := httptest.NewRequest("POST", "/api/v1/import", strings.NewReader(`{"url":"https://127.0.0.1/"}`))
 	w := httptest.NewRecorder()
 	handle(w, r)
@@ -111,6 +115,8 @@ func TestLocal(t *testing.T) {
 }
 
 func TestExampleOrigin(t *testing.T) {
+	origins, _ := parseOrigins("")
+	handle := importer{origins: origins}.handle
 	for origin, want := range map[string]int{
 		"http://127.0.0.1:4186": 422,
 		"http://127.0.0.1:4187": 403,
@@ -205,5 +211,81 @@ func TestRedirectValidation(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "公网") {
 		t.Fatal("private redirect not blocked")
+	}
+}
+
+func TestDeploymentOrigins(t *testing.T) {
+	origins, err := parseOrigins(" http://127.0.0.1:8080, https://forge.example.com ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"*", "null", "https://*.example.com", "ftp://example.com", "https://example.com/path", "https://example.com?x=1", "https://example.com#name", "https://user@example.com", "http://localhost:65536", "https://example.com,"} {
+		if _, err := parseOrigins(invalid); err == nil {
+			t.Fatalf("accepted invalid origin %q", invalid)
+		}
+	}
+	handler := newRouter(origins, "")
+	for origin, want := range map[string]int{
+		"http://127.0.0.1:8080":                  422,
+		"https://forge.example.com":              422,
+		"http://127.0.0.1:5173":                  403,
+		"https://forge.example.com.evil.example": 403,
+		"https://forge.example.com:8443":         403,
+		"":                                       403,
+	} {
+		r := httptest.NewRequest("POST", "/api/v1/import", strings.NewReader(`{"url":""}`))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-FluxForge", "local")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("origin %q: got %d, want %d", origin, w.Code, want)
+		}
+	}
+
+	// A permitted origin still needs the application's JSON and request header.
+	r := httptest.NewRequest("POST", "/api/v1/import", strings.NewReader(`{"url":""}`))
+	r.Header.Set("Origin", "http://127.0.0.1:8080")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("missing X-FluxForge: got %d", w.Code)
+	}
+}
+
+func TestDeploymentWeb(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>FluxForge</html>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sample.js"), []byte("console.log('FluxForge')"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	origins, _ := parseOrigins("http://127.0.0.1:8080")
+	handler := newRouter(origins, dir)
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/", 200, "FluxForge"},
+		{"/sample.js", 200, "console.log"},
+		{"/healthz", 200, "ok"},
+		{"/api/v1/missing", 404, ""},
+		{"/missing.js", 404, ""},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.body) {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+	// The legacy importer-only process does not serve the editor.
+	w := httptest.NewRecorder()
+	newRouter(origins, "").ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 404 {
+		t.Fatal(w.Code)
 	}
 }

@@ -169,9 +169,9 @@ export async function readInput(mode: string, raw: string, file?: File, signal?:
     if (!resp.ok) {
       if ([400, 403, 422, 429].includes(resp.status))
         throw new Invalid((await resp.text()).trim().slice(0, 80))
-      throw new Invalid('本机导入服务不可用，请检查 Go 服务')
+      throw new Invalid('导入服务不可用，请检查 Go 或 Docker Compose 服务')
     }
-    if (!resp.headers.get('Content-Type')?.startsWith('text/plain')) throw new Invalid('本机导入服务未连接')
+    if (!resp.headers.get('Content-Type')?.startsWith('text/plain')) throw new Invalid('导入服务未连接')
     text = await resp.text()
   }
   return text

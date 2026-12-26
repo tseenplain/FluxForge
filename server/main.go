@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -280,19 +282,19 @@ func sourceError(resp *http.Response) error {
 
 var slots = make(chan struct{}, 4)
 
-func handle(w http.ResponseWriter, r *http.Request) {
+type importer struct {
+	origins map[string]struct{}
+}
+
+func (i importer) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	switch r.Header.Get("Origin") {
-	case "http://127.0.0.1:5173", "http://localhost:5173",
-		"http://127.0.0.1:4173", "http://localhost:4173",
-		"http://127.0.0.1:4186": // Local proxy group example.
-	default:
-		http.Error(w, "请从本地编辑器发起导入", 403)
+	if _, ok := i.origins[r.Header.Get("Origin")]; !ok {
+		http.Error(w, "请从已配置的编辑器发起导入", 403)
 		return
 	}
 	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("X-FluxForge") != "local" {
-		http.Error(w, "请从本地编辑器发起导入", 403)
+		http.Error(w, "请从已配置的编辑器发起导入", 403)
 		return
 	}
 	select {
@@ -318,10 +320,57 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, data)
 }
 
-func main() {
+const defaultOrigins = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:4186"
+
+// Only explicitly allowed browser origins may invoke the import API. Do not
+// infer trust from a request's Host or accept wildcard origins.
+func parseOrigins(raw string) (map[string]struct{}, error) {
+	if strings.TrimSpace(raw) == "" {
+		raw = defaultOrigins
+	}
+	origins := make(map[string]struct{})
+	for _, part := range strings.Split(raw, ",") {
+		origin := strings.TrimSpace(part)
+		u, err := endpoint(origin)
+		if err != nil || u.Path != "" || strings.ContainsAny(origin, "*?#") {
+			return nil, errors.New("FLUXFORGE_ALLOWED_ORIGINS must contain exact HTTP(S) origins, without paths, wildcards, queries or fragments")
+		}
+		origins[origin] = struct{}{}
+	}
+	return origins, nil
+}
+
+func newRouter(origins map[string]struct{}, webRoot string) http.Handler {
 	router := http.NewServeMux()
-	router.HandleFunc("/api/v1/import", handle)
-	server := &http.Server{Addr: "127.0.0.1:5197", Handler: router, ReadTimeout: 5 * time.Second, WriteTimeout: 16 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("FluxForge importer listening on", server.Addr)
+	router.HandleFunc("/api/v1/import", importer{origins: origins}.handle)
+	router.Handle("/api/", http.NotFoundHandler())
+	router.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "ok\n")
+	})
+	if webRoot != "" {
+		router.Handle("/", http.FileServerFS(os.DirFS(webRoot)))
+	}
+	return router
+}
+
+func main() {
+	addr := strings.TrimSpace(os.Getenv("FLUXFORGE_LISTEN_ADDR"))
+	if addr == "" {
+		addr = "127.0.0.1:5197"
+	}
+	origins, err := parseOrigins(os.Getenv("FLUXFORGE_ALLOWED_ORIGINS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	webRoot := strings.TrimSpace(os.Getenv("FLUXFORGE_WEB_ROOT"))
+	if webRoot != "" {
+		if info, err := os.Stat(filepath.Join(webRoot, "index.html")); err != nil || !info.Mode().IsRegular() {
+			log.Fatal("FLUXFORGE_WEB_ROOT must contain a built index.html")
+		}
+	}
+	server := &http.Server{Addr: addr, Handler: newRouter(origins, webRoot), ReadTimeout: 5 * time.Second, WriteTimeout: 16 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
+	log.Println("FluxForge listening on", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

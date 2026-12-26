@@ -215,7 +215,7 @@ func TestRedirectValidation(t *testing.T) {
 }
 
 func TestDeploymentOrigins(t *testing.T) {
-	origins, err := parseOrigins(" http://127.0.0.1:8080, https://forge.example.com ")
+	origins, err := parseOrigins(" http://127.0.0.1:5173, https://forge.example.com ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,9 +226,9 @@ func TestDeploymentOrigins(t *testing.T) {
 	}
 	handler := newRouter(origins, "")
 	for origin, want := range map[string]int{
-		"http://127.0.0.1:8080":                  422,
+		"http://127.0.0.1:5173":                  422,
 		"https://forge.example.com":              422,
-		"http://127.0.0.1:5173":                  403,
+		"http://127.0.0.1:4173":                  403,
 		"https://forge.example.com.evil.example": 403,
 		"https://forge.example.com:8443":         403,
 		"":                                       403,
@@ -246,7 +246,7 @@ func TestDeploymentOrigins(t *testing.T) {
 
 	// A permitted origin still needs the application's JSON and request header.
 	r := httptest.NewRequest("POST", "/api/v1/import", strings.NewReader(`{"url":""}`))
-	r.Header.Set("Origin", "http://127.0.0.1:8080")
+	r.Header.Set("Origin", "http://127.0.0.1:5173")
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -263,7 +263,7 @@ func TestDeploymentWeb(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "sample.js"), []byte("console.log('FluxForge')"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	origins, _ := parseOrigins("http://127.0.0.1:8080")
+	origins, _ := parseOrigins("http://127.0.0.1:5173")
 	handler := newRouter(origins, dir)
 	for _, tc := range []struct {
 		path string

@@ -3,9 +3,9 @@ services:
     build:
       context: .
     ports:
-      - "${FLUXFORGE_BIND_HOST:-127.0.0.1}:${FLUXFORGE_PORT:-8080}:8080"
+      - "${FLUXFORGE_BIND_HOST:-127.0.0.1}:${FLUXFORGE_PORT:-5173}:5173"
     environment:
-      FLUXFORGE_ALLOWED_ORIGINS: "${FLUXFORGE_ALLOWED_ORIGINS:-http://127.0.0.1:${FLUXFORGE_PORT:-8080},http://localhost:${FLUXFORGE_PORT:-8080}}"
+      FLUXFORGE_ALLOWED_ORIGINS: "${FLUXFORGE_ALLOWED_ORIGINS:-http://127.0.0.1:${FLUXFORGE_PORT:-5173},http://localhost:${FLUXFORGE_PORT:-5173}}"
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -13,7 +13,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:5173/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

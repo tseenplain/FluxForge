@@ -21,9 +21,9 @@ WORKDIR /app
 COPY --from=backend /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=backend /fluxforge /app/fluxforge
 COPY --from=frontend /build/dist /app/dist
-ENV FLUXFORGE_LISTEN_ADDR=0.0.0.0:8080 \
+ENV FLUXFORGE_LISTEN_ADDR=0.0.0.0:5173 \
     FLUXFORGE_WEB_ROOT=/app/dist \
-    FLUXFORGE_ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
-EXPOSE 8080
+    FLUXFORGE_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
+EXPOSE 5173
 USER 65532:65532
 ENTRYPOINT ["/app/fluxforge"]

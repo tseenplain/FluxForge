@@ -1,7 +1,15 @@
 /// <reference types="vite/client" />
 import { groupItems } from './groupLayout'
 import { create } from 'zustand'
-import { current, useEditor, newWorkspaceId, openWorkspace, projectDraft } from './editor'
+import {
+  current,
+  useEditor,
+  newWorkspaceId,
+  openWorkspace,
+  projectDraft,
+  createProject,
+  deleteProject,
+} from './editor'
 import { identify, nodeSource, type Plan } from './workflowImport'
 import { Invalid, limit } from './codec'
 import { simulate, exportFile, type Results, type Source, type Sources, type Cache } from './simulate'
@@ -19,6 +27,25 @@ export const useRuntime = create<Runtime>(() => ({
 const get = useRuntime.getState
 const set = useRuntime.setState
 const inactive = new Map<string, Sources>()
+window.addEventListener('storage', (event) => {
+  if (event.key && event.newValue === null && event.storageArea === localStorage) inactive.delete(event.key)
+})
+export function manageProject(action: 'create' | 'delete', value: string) {
+  if (get().running || [...get().sources.values()].some((source) => source.busy))
+    return '请等待当前运行或导入完成'
+  try {
+    if (action === 'create') createProject(value)
+    else {
+      deleteProject(value)
+      inactive.delete(value)
+    }
+  } catch (error) {
+    if (error instanceof DOMException) return '本地存储操作失败，请检查浏览器存储权限和可用空间'
+    return error instanceof Error ? error.message : '工程操作失败'
+  }
+  current().show(action === 'create' ? '已创建工程 · ' + current().title : '已删除工程')
+  return ''
+}
 export function switchWorkflow(id: string) {
   if (get().running || [...get().sources.values()].some((s) => s.busy))
     return current().show('请等待当前导入完成')
@@ -41,7 +68,8 @@ function calculate(target?: string, force = false) {
 }
 useEditor.subscribe((s, old) => {
   if (s.workspace !== old.workspace) {
-    inactive.set(old.workspace, get().sources)
+    if (projectDraft(old.workspace)) inactive.set(old.workspace, get().sources)
+    else inactive.delete(old.workspace)
     cache.clear()
     const sources = inactive.get(s.workspace) ?? new Map()
     inactive.delete(s.workspace)

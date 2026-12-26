@@ -28,6 +28,38 @@
   background: var(--soft);
   color: var(--focus);
 }
+.projectRow {
+  display: flex;
+  align-items: center;
+}
+.projectRow > button:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.projectMenu .deleteProject {
+  width: 32px;
+  flex: none;
+  padding: 8px;
+}
+.projectMenu .deleteProject:hover,
+.projectDialog .confirmDelete {
+  color: #b63b32;
+}
+.projectMenu .newProject {
+  color: var(--focus);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.projectDialog {
+  width: min(400px, 94vw);
+}
+.projectDialog label {
+  margin-top: 14px;
+}
+.projectDialog .confirmDelete {
+  background: var(--surface);
+  border-color: currentColor;
+}
 .workflowImport {
   width: min(520px, 94vw);
   max-height: 90dvh;

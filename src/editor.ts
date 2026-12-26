@@ -9,7 +9,6 @@ const prefix = storageKey + '.workflow.'
 const activeKey = 'ff-current-workflow'
 const projects = new Map<string, Draft>()
 export const projectDraft = (id: string) => projects.get(id)
-projects.set(storageKey, initial())
 let selected = storageKey
 function loadProjects() {
   try {
@@ -28,6 +27,8 @@ function loadProjects() {
   }
 }
 loadProjects()
+if (!projects.size) projects.set(storageKey, initial())
+if (!projects.has(selected)) selected = projects.keys().next().value!
 const original = projects.get(selected)!
 export function projectList() {
   return [...projects].map(([id, draft]) => ({
@@ -326,12 +327,32 @@ const histories = new Map<string, Pick<Editor, 'undo' | 'redo'>>()
 export function newWorkspaceId() {
   return prefix + genId()
 }
+export function createProject(title: string) {
+  const draft = { ...initial(), title: title.trim() }
+  if (!draft.title || draft.title.length > 36) throw Error('工程名称请填写 1 至 36 个字符')
+  const id = newWorkspaceId()
+  // 先写入新草稿，存储空间不足时允许用户留在原工程重试。
+  localStorage.setItem(id, JSON.stringify(draft))
+  openWorkspace(id, draft)
+}
+
+export function deleteProject(id: string) {
+  if (!projects.has(id)) throw Error('找不到该工程')
+  // 最后一个工程先准备好接替它的新草稿，再删除旧记录。
+  if (projects.size === 1) createProject('未命名工程')
+  localStorage.removeItem(id)
+  projects.delete(id)
+  histories.delete(id)
+  if (current().workspace === id) openWorkspace(projects.keys().next().value!)
+}
 export function openWorkspace(id: string, draft = projects.get(id)) {
   const s = current()
   if (!draft || s.workspace === id) return
   clearTimeout(saveTimer)
-  persist()
-  histories.set(s.workspace, { undo: s.undo, redo: s.redo })
+  if (projects.has(s.workspace)) {
+    persist()
+    histories.set(s.workspace, { undo: s.undo, redo: s.redo })
+  }
   projects.set(id, draft)
   try {
     sessionStorage.setItem(activeKey, id)
@@ -350,3 +371,25 @@ export function openWorkspace(id: string, draft = projects.get(id)) {
   })
   persist()
 }
+
+// 在其他标签页删除时也应移出工程，防止离开页面时重新保存旧草稿。
+window.addEventListener('storage', (event) => {
+  const key = event.key
+  if (event.storageArea !== localStorage || !key || (key !== storageKey && !key.startsWith(prefix))) return
+  if (event.newValue === null) {
+    projects.delete(key)
+    histories.delete(key)
+    if (current().workspace === key) {
+      const next = projects.keys().next().value
+      if (next) openWorkspace(next)
+      else createProject('未命名工程')
+    }
+  } else if (key !== current().workspace) {
+    try {
+      projects.set(key, restore(event.newValue))
+    } catch {
+      return
+    }
+  }
+  update({})
+})

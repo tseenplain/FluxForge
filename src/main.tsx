@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Background,
@@ -29,6 +29,7 @@ import {
   FileInput,
   ChevronDown,
   Workflow,
+  Trash2,
   X,
   Pencil,
   Check,
@@ -36,7 +37,7 @@ import {
 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './style.css'
-import { download, pause, run, useRuntime, switchWorkflow } from './runtime'
+import { download, pause, run, useRuntime, switchWorkflow, manageProject } from './runtime'
 import { WorkflowImport } from './ImportDialog'
 import { hasPendingImport } from './importRecovery'
 import { catalog, type Kind, type Step } from './model'
@@ -49,6 +50,72 @@ const nodeTypes = { step: Card },
 const modes = ['跟随系统', '浅色', '深色']
 const themeIcons = [Monitor, Sun, Moon]
 const fitOptions = { padding: 0.16, maxZoom: 1 }
+type ProjectAction = { action: 'create'; title: string } | { action: 'delete'; title: string; id: string }
+
+function ProjectDialog({ request, close }: { request: ProjectAction; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [name, setName] = useState(request.title)
+  const [error, setError] = useState('')
+  const creating = request.action === 'create'
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  return (
+    <dialog
+      className="workflowImport projectDialog"
+      ref={dialog}
+      aria-labelledby="project-heading"
+      onCancel={close}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          const problem = manageProject(
+            request.action,
+            request.action === 'delete' ? request.id : name.trim(),
+          )
+          if (problem) setError(problem)
+          else close()
+        }}
+      >
+        <h2 id="project-heading">{creating ? '新建工程' : '删除工程'}</h2>
+        {creating ? (
+          <label>
+            工程名称
+            <input
+              autoFocus
+              maxLength={36}
+              value={name}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+        ) : (
+          <p>
+            确定删除「{request.title}」？此操作会清除该工程的本地草稿和临时输入，无法撤销。
+            {projectList().length === 1 && '删除后将打开一个新的未命名工程。'}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <footer>
+          <button type="button" autoFocus={!creating} className="action" onClick={close}>
+            取消
+          </button>
+          <button
+            className={'action ' + (creating ? 'publish' : 'confirmDelete')}
+            disabled={creating && !name.trim()}
+          >
+            {creating ? '创建工程' : '确认删除'}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+
 function readTheme() {
   try {
     return Math.max(0, modes.indexOf(localStorage.getItem('ff-theme') ?? ''))
@@ -75,6 +142,7 @@ function App() {
   const [map, setMap] = useState(true)
   const { running, results, paused } = useRuntime()
   const [editing, setEditing] = useState(false)
+  const [projectAction, setProjectAction] = useState<ProjectAction>()
 
   const focus = s.nodes.find((n) => n.id === s.inspect)
   const Theme = themeIcons[theme]
@@ -183,19 +251,45 @@ function App() {
             </IconButton>
             {popup === 'projects' && (
               <div className="panel projectMenu">
+                <button
+                  className="newProject"
+                  onClick={() => {
+                    const names = new Set(projectList().map((p) => p.title))
+                    let title = '未命名工程'
+                    let index = 2
+                    while (names.has(title)) title = '未命名工程 ' + index++
+                    setProjectAction({ action: 'create', title })
+                    setPopup('')
+                  }}
+                >
+                  <Plus />
+                  新建工程
+                </button>
                 {projectList().map((p) => (
-                  <button
-                    key={p.id}
-                    aria-pressed={s.workspace === p.id}
-                    onClick={() => {
-                      setPopup('')
-                      switchWorkflow(p.id)
-                    }}
-                  >
-                    <Workflow />
-                    <span>{p.title}</span>
-                    {s.workspace === p.id && <Check />}
-                  </button>
+                  <div className="projectRow" key={p.id}>
+                    <button
+                      aria-pressed={s.workspace === p.id}
+                      onClick={() => {
+                        setPopup('')
+                        switchWorkflow(p.id)
+                      }}
+                    >
+                      <Workflow />
+                      <span>{p.title}</span>
+                      {s.workspace === p.id && <Check />}
+                    </button>
+                    <button
+                      className="deleteProject"
+                      title={'删除工程 ' + p.title}
+                      aria-label={'删除工程 ' + p.title}
+                      onClick={() => {
+                        setProjectAction({ action: 'delete', ...p })
+                        setPopup('')
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -389,6 +483,7 @@ function App() {
         </div>
         <Preview key={s.workspace} />
         {popup === 'import' && <WorkflowImport close={() => setPopup('')} />}
+        {projectAction && <ProjectDialog request={projectAction} close={() => setProjectAction(undefined)} />}
         <Menu />
         {s.toast && (
           <div role="status" className="toast">

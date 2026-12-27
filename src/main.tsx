@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { restoreProjects } from './runtime'
 import {
   Background,
   MiniMap,
@@ -96,7 +97,7 @@ function ProjectDialog({ request, close }: { request: ProjectAction; close: () =
           </label>
         ) : (
           <p>
-            确定删除「{request.title}」？此操作会清除该工程的本地草稿和临时输入，无法撤销。
+            确定删除「{request.title}」？此操作会清除该工程的画布、数据源和节点修改，无法撤销。
             {projectList().length === 1 && '删除后将打开一个新的未命名工程。'}
           </p>
         )}
@@ -141,7 +142,7 @@ function App() {
     return () => media.removeEventListener('change', sync)
   }, [])
   const [map, setMap] = useState(true)
-  const { running, results, paused } = useRuntime()
+  const { running, results, paused, storageFailed } = useRuntime()
   const [editing, setEditing] = useState(false)
   const [projectAction, setProjectAction] = useState<ProjectAction>()
 
@@ -313,7 +314,7 @@ function App() {
           </div>
           <span className="saved">
             {s.saved ? <CloudCheck /> : <CloudOff />}
-            {s.saved ? '已保存到本地' : '本地保存失败'}
+            {storageFailed ? '数据源保存失败' : s.saved ? '已保存到本地' : '本地保存失败'}
           </span>
           <span className="flex" />
           <button
@@ -518,8 +519,8 @@ function App() {
               <p>Ctrl + C / V 复制粘贴 · Ctrl + Z / Y 撤销重做</p>
               <p>Delete 删除 · Esc 关闭面板</p>
               <p>
-                V0.2 支持文本、文件与 HTTP / HTTPS
-                订阅导入。点击输入切换来源，点击输出选择下载格式。真实输入仅保留在当前标签页，刷新可恢复。
+                V0.2.5 支持文本、文件与 HTTP / HTTPS
+                订阅导入。点击输入切换来源，点击输出选择下载格式。工程及真实输入保存在当前浏览器，删除工程会清除对应数据。
               </p>
             </section>
           </div>
@@ -528,8 +529,8 @@ function App() {
     </PreviewContext.Provider>
   )
 }
-createRoot(document.getElementById('root')!).render(
+void restoreProjects().then(() => createRoot(document.getElementById('root')!).render(
   <ReactFlowProvider>
     <App />
   </ReactFlowProvider>,
-)
+))

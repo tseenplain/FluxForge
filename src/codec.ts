@@ -1,4 +1,5 @@
 import { parseDocument, isScalar, stringify } from 'yaml'
+import { globalOptions, type Globals } from './options.ts'
 import { encodeGroups, groupIssue, nodeNames, type Group } from './groups.ts'
 import {
   formatRuleIssue,
@@ -101,7 +102,8 @@ export function subscriptionAddress(raw: string): string {
   fail('请输入有效的 HTTP 或 HTTPS 订阅地址，或其 Base64 编码')
 }
 
-export type RowEdit = { name: string; server: string; port: number; dialer?: string }
+export type EditField = 'name' | 'server' | 'port' | 'dialer'
+export type RowEdit = { name: string; server: string; port: number; dialer?: string; fields?: EditField[] }
 export function editProfile(p: Profile, patch: RowEdit): Profile {
   const name = patch.name.trim()
   if (!name || name.length > 128 || /[\x00-\x1f]/.test(name)) fail('请输入有效节点名称（1 至 128 字符）')
@@ -692,8 +694,10 @@ export function serialize(
   groups: Group[] = [],
   rules: Rule[] = [],
   providers: RuleProviders = {},
+  globals: Globals = {},
 ) {
   const sing = format === formats[1]
+  const settings = globalOptions(globals, sing)
   if (!formats.includes(format) || !profiles.length) fail('当前格式或结果无法导出')
   const problem = groupIssue(groups, profiles.length, sing)
   if (problem) fail(problem)
@@ -709,6 +713,7 @@ export function serialize(
   return sing
     ? JSON.stringify(
         {
+          ...settings,
           outbounds: [
             ...items,
             ...(groups.some((g) => g.children.includes('DIRECT')) ||
@@ -725,6 +730,7 @@ export function serialize(
       )
     : stringify(
         {
+          ...settings,
           proxies: items,
           ...(groups.length ? { 'proxy-groups': encoded } : {}),
           ...(usedSets.size

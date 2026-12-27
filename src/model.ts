@@ -1,4 +1,5 @@
 import { groupItems, groupPatch, listOffset, validItem, itemData, type GroupItem } from './groupLayout.ts'
+import { validProcessing, type Processing } from './options.ts'
 import type { Edge, Node, Viewport, XYPosition } from '@xyflow/react'
 import { validLayout, type PreviewLayout } from './groups.ts'
 import { defaults, protocols, strategies, validSettings, type Settings } from './groups.ts'
@@ -30,6 +31,10 @@ export const catalog = {
     field: '排序方式',
     options: ['名称升序', '名称降序', '按协议'],
   },
+  rename: { name: '节点重命名', color: '#8660cb', field: '批量重命名', options: ['启用', '停用'] },
+  chain: { name: '链式代理', color: '#168290', field: '中转操作', options: ['设置中转', '清除中转', '停用'] },
+  dns: { name: 'DNS 配置', color: '#336fce', field: 'DNS 解析', options: ['启用', '停用'] },
+  basic: { name: '基础配置', color: '#586780', field: '客户端设置', options: ['启用', '停用'] },
   group: { name: '代理组', color: '#087f96', field: '组策略', options: [...strategies] as string[] },
   rule: { name: '规则', color: '#bf6925', field: '分流规则', options: ['启用', '停用'] },
   output: {
@@ -41,6 +46,7 @@ export const catalog = {
 }
 export type Kind = keyof typeof catalog
 export type Data = {
+  processing?: Processing
   preview?: PreviewLayout[]
   kind: Kind
   name: string
@@ -130,7 +136,7 @@ export function initial(): Draft {
 export function clean(graph: Graph): Graph {
   return {
     nodes: graph.nodes.map(
-      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules, preview } }) => ({
+      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules, preview, processing } }) => ({
         id,
         type: 'step',
         position: { x: position.x, y: position.y },
@@ -139,6 +145,7 @@ export function clean(graph: Graph): Graph {
           name,
           option,
           collapsed: !!collapsed,
+          ...(processing ? { processing: { ...processing } } : {}),
           ...(preview?.length ? { preview } : {}),
           ...(kind === 'rule'
             ? {
@@ -218,6 +225,7 @@ export function restore(raw: string): Draft {
     const { kind, option, name } = node.data
     if (
       !Object.hasOwn(catalog, kind) ||
+      (node.data.processing !== undefined && !validProcessing(node.data.processing)) ||
       (node.data.preview !== undefined && !validLayout(node.data.preview)) ||
       !catalog[kind].options.includes(option) ||
       (kind === 'rule' && !validRules(node.data.rules)) ||

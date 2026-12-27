@@ -1,7 +1,20 @@
 import { groupItems, rowId } from './groupLayout.ts'
-import { arrangeMembers, previewKeys, ranked } from './groups.ts'
+import { expression, globalOptions, type Globals } from './options.ts'
+import { arrangeMembers, previewKeys, ranked, sortNames } from './groups.ts'
 import { groupIssue, inheritGroups, makeGroup, type Group, type Strategy } from './groups.ts'
-import { clipboardItems, editProfile, exportIssue, formats, Invalid, limit, parseSource, resolveDialers, serialize, type Profile, type RowEdit } from './codec.ts'
+import {
+  clipboardItems,
+  editProfile,
+  exportIssue,
+  formats,
+  Invalid,
+  limit,
+  parseSource,
+  resolveDialers,
+  serialize,
+  type Profile,
+  type RowEdit,
+} from './codec.ts'
 import { continuation, type Graph, type Step } from './model.ts'
 import { formatRuleIssue, ruleIssue, type Rule, type RuleProviders } from './rules.ts'
 import { fromDefinition, memberRefs, nodeNames, pickMembers, type Definition } from './groups.ts'
@@ -28,6 +41,7 @@ const records = Array.from({ length: 24 }, (_, i) => {
 })
 export type Row = (typeof records)[number] & { dialer?: string }
 export type Result = {
+  globals?: Globals
   rules: Rule[]
   sourceIds: string[]
   before: Row[]
@@ -39,6 +53,7 @@ export type Result = {
   sample: boolean
 }
 export type Source = {
+  refreshInfo?: string
   providers?: RuleProviders
   mode: string
   raw: string
@@ -101,7 +116,7 @@ export function copyRows(rows: Row[]) {
 }
 
 // 原始行按下标保留，增补行独立保存，避免把整个订阅和规则集再写入一次。
-export type RowChanges = { kept: number[]; added?: string; edits: [number, RowEdit][] }
+export type RowChanges = { kept: number[]; added?: string; edits: [number, RowEdit][]; sortNames?: string[] }
 function retainRows(source: Source, indices: number[]): Source {
   const before = source.rows!
   const positions: number[] = []
@@ -112,10 +127,11 @@ function retainRows(source: Source, indices: number[]): Source {
   })
   const removedNames = new Set(source.removedNames)
   before.forEach((row, i) => {
-    if (positions[i] === undefined && definitions.get(row)?.size) removedNames.add(originalNames.get(row) ?? row.name)
+    if (positions[i] === undefined && definitions.get(row)?.size)
+      removedNames.add(originalNames.get(row) ?? row.name)
   })
-  const requiredGroups = source.requiredGroups &&
-    inheritGroups([{ after: before, groups: source.requiredGroups }], positions)
+  const requiredGroups =
+    source.requiredGroups && inheritGroups([{ after: before, groups: source.requiredGroups }], positions)
   return { ...source, rows, removedNames, requiredGroups }
 }
 
@@ -127,7 +143,7 @@ export function changeRows(
 ) {
   const before = source.rows!
   const kept = changes.kept ?? before.map((_, i) => i)
-  const indices = before.flatMap((r, i) => remove.has(r) ? [] : [i])
+  const indices = before.flatMap((r, i) => (remove.has(r) ? [] : [i]))
   if (indices.length + append.length > 1000) throw new Invalid('单个输入最多支持 1000 条记录')
   const next = retainRows(source, indices)
   const originals = indices.filter((i) => i < kept.length)
@@ -135,9 +151,10 @@ export function changeRows(
   const added = next.rows!.slice(originals.length).concat(append)
   next.rows!.push(...append)
   const metadata: RowChanges = {
+    sortNames: next.rows!.map((row) => sortNames.get(row) ?? row.name),
     kept: originals.map((i) => kept[i]),
     added: added.length ? copyRows(added) : undefined,
-    edits: originals.flatMap<[number, RowEdit]>((i, j) => edits.has(i) ? [[j, edits.get(i)!]] : []),
+    edits: originals.flatMap<[number, RowEdit]>((i, j) => (edits.has(i) ? [[j, edits.get(i)!]] : [])),
   }
   return { next, metadata }
 }
@@ -145,6 +162,10 @@ export function changeRows(
 export function restoreRows(source: Source, changes: Partial<RowChanges>) {
   const next = changes.kept ? retainRows(source, changes.kept) : source
   if (changes.added) next.rows!.push(...parseSource(changes.added).map(project))
+  next.rows!.forEach((row, i) => {
+    const key = changes.sortNames?.[i]
+    if (key) sortNames.set(row, key)
+  })
   for (const [index, patch] of changes.edits ?? []) {
     if (Number.isInteger(index) && next.rows![index]) next.rows![index] = modifyRow(next.rows![index], patch)
   }
@@ -154,12 +175,16 @@ export function hasDialerReference(rows: Row[], name: string) {
   return rows.some((row) => privateData.get(row)?.dialer === name)
 }
 export function checkDialers(result: Result) {
-  resolveDialers(result.after.map((row) => privateData.get(row)!), result.groups)
+  resolveDialers(
+    result.after.map((row) => privateData.get(row)!),
+    result.groups,
+  )
 }
 export function modifyRow(row: Row, edit: RowEdit): Row {
   const profile = privateData.get(row)
   if (!profile) throw new Invalid('示例数据不可编辑，请先导入真实节点')
   const changed = project(editProfile(profile, edit))
+  sortNames.set(changed, sortNames.get(row) ?? row.name)
   const defs = definitions.get(row)
   if (defs) definitions.set(changed, defs)
   originalNames.set(changed, originalNames.get(row) ?? row.name)
@@ -205,7 +230,93 @@ export function exportFile(result: Result, format: string) {
     result.groups,
     result.rules,
     ruleSources.get(result),
+    result.globals,
   )
+}
+// 处理单元只生成当前分支的派生行，编辑和删除仍指向原始输入。
+const originals = new WeakMap<Row, Row>()
+export const inputRow = (row: Row) => originals.get(row) ?? row
+
+function processRows(data: Step['data'], rows: Row[], ids: string[], groups: Group[], rules: Rule[]) {
+  const p = data.processing ?? {}
+  const keys = previewKeys(rows, ids)
+  const selected = p.selected && new Set(p.selected)
+  const pattern = expression(p)
+  const replacement = expression(p, true)
+  const target =
+    data.option === '清除中转' ? '' : p.targetKey ? rows[keys.indexOf(p.targetKey)]?.name : (p.target ?? '')
+  if (data.kind === 'chain' && target === undefined) throw Error('找不到前置节点，请重新选择')
+  const skip = new Set<number>()
+  if (data.kind === 'chain' && target) {
+    // 前置组本身依赖的节点保持原样，避免批量设置后产生自引用。
+    const targets = new Set([target])
+    for (const name of targets) {
+      const g = groups.find((g) => (g.origin ?? g.name) === name || g.name === name)
+      if (g) {
+        g.members.forEach((i) => skip.add(i))
+        g.children.forEach((child) => targets.add(child))
+      } else if (name !== 'DIRECT' && name !== 'REJECT') {
+        const i = rows.findIndex((r) => r.name === name)
+        if (i < 0) throw Error('找不到中转目标，请重新选择')
+        skip.add(i)
+      }
+    }
+  }
+  let index = 0
+  const names = rows.map((r, i) => {
+    if (data.kind !== 'rename' || (selected && !selected.has(keys[i])) || (pattern && !pattern.test(r.name)))
+      return r.name
+    const name = replacement ? r.name.replace(replacement, p.replace ?? '') : r.name
+    const number = String(++index).padStart(2, '0')
+    const value = ((p.prefix ?? '') + name + (p.suffix ?? '')).replaceAll('{n}', number).trim()
+    if (!value || value.length > 128 || /[\x00-\x1f]/.test(value))
+      throw Error('重命名后名称须为 1–128 个有效字符')
+    return value
+  })
+  const changed = new Map<string, string>()
+  const oldNames = nodeNames(rows, groups, !!rules.length)
+  const newNames = nodeNames(
+    names.map((name) => ({ name })),
+    groups,
+    !!rules.length,
+  )
+  oldNames.forEach((name, i) => {
+    if (name !== newNames[i]) changed.set(name, newNames[i])
+  })
+  const after = rows.map((row, i) => {
+    let dialer = row.dialer
+    if (dialer && dialer !== 'DIRECT' && !groups.some((g) => (g.origin ?? g.name) === dialer)) {
+      const j = rows.findIndex((r) => r.name === dialer)
+      if (j >= 0) dialer = names[j]
+    }
+    if (
+      data.kind === 'chain' &&
+      (target || data.option === '清除中转') &&
+      !skip.has(i) &&
+      row.protocol !== '直连' &&
+      (!selected || selected.has(keys[i])) &&
+      (!pattern || pattern.test(row.name))
+    )
+      dialer = target || undefined
+    if (names[i] === row.name && dialer === row.dialer) return row
+    const next = canEditRow(row)
+      ? modifyRow(row, {
+          name: names[i],
+          server: row.server,
+          port: row.port,
+          dialer: dialer ?? '',
+        })
+      : { ...row, name: names[i], dialer }
+    originals.set(next, inputRow(row))
+    sortNames.set(next, sortNames.get(row) ?? row.name)
+    return next
+  })
+  return {
+    after,
+    rules: rules.map((rule) =>
+      changed.has(rule.target) ? { ...rule, target: changed.get(rule.target)! } : rule,
+    ),
+  }
 }
 type Item = { key: string; input?: Source; parents: Result[]; result: Result }
 export type Cache = Map<string, Item>
@@ -243,6 +354,7 @@ export function simulate(
       n.data.emptyGroupList,
       n.data.rules,
       n.data.preview,
+      n.data.processing,
     ])
     const prev = cache.get(n.id)
     if (
@@ -307,8 +419,17 @@ export function simulate(
         seen.set(key, seen.size)
         return true
       })
-    } else if (kind === 'filter' && option !== '全部协议') {
-      order = order.filter((i) => before[i].protocol === option)
+    } else if (kind === 'filter') {
+      try {
+        const pattern = expression(n.data.processing ?? {})
+        order = order.filter(
+          (i) =>
+            (option === '全部协议' || before[i].protocol === option) &&
+            (!pattern || pattern.test(before[i].name)),
+        )
+      } catch (error) {
+        issue = (error as Error).message
+      }
     } else if (kind === 'merge' && option === '交替合并') {
       order = []
       for (let i = 0; order.length < before.length; i++) {
@@ -339,7 +460,10 @@ export function simulate(
         const keys = nodeNames(after, [])
         const refs = memberRefs(after, upstreamIds)
         // 导入组只按原配置内的名称解析，避免其他输入的同名节点覆盖引用。
-        const sourcesByConfig = new Map<Map<string, Definition>, { indexes: Map<string, number>; removed?: Set<string> }>()
+        const sourcesByConfig = new Map<
+          Map<string, Definition>,
+          { indexes: Map<string, number>; removed?: Set<string> }
+        >()
         after.forEach((row, i) => {
           const defs = definitions.get(row)
           if (!defs?.size) return
@@ -378,12 +502,18 @@ export function simulate(
     if (!issue && n.data.preview?.length) {
       const layout = new Map(n.data.preview.map((item) => [item.group, item]))
       const keys = previewKeys(after, sourceIds)
-      groups = groups.map((g) => layout.has(g.name) ? arrangeMembers(g, layout.get(g.name)!, keys) : g)
+      groups = groups.map((g) => (layout.has(g.name) ? arrangeMembers(g, layout.get(g.name)!, keys) : g))
       const rowOrder = layout.get('')?.order
       if (rowOrder) {
-        const sequence = ranked(after.map((_, i) => i), rowOrder, (i) => keys[i])
+        const sequence = ranked(
+          after.map((_, i) => i),
+          rowOrder,
+          (i) => keys[i],
+        )
         const positions: number[] = []
-        sequence.forEach((i, pos) => { positions[i] = pos })
+        sequence.forEach((i, pos) => {
+          positions[i] = pos
+        })
         groups = inheritGroups([{ after, groups }], positions)
         after = sequence.map((i) => after[i])
         sourceIds = sequence.map((i) => sourceIds[i])
@@ -391,7 +521,36 @@ export function simulate(
     }
     if (!issue) issue = groupIssue(groups, after.length, kind === 'output' && option === formats[1])
     // 同一上游分叉再合流时，按对象身份保留其规则一次。
-    const rules = [...new Set(parents.flatMap((p) => p.rules))]
+    let rules = [...new Set(parents.flatMap((p) => p.rules))]
+    const globals: Globals = {}
+    for (const field of ['basic', 'dns'] as const) {
+      if (kind === field && option === '启用') globals[field] = n.data.processing ?? {}
+      else
+        for (const parent of parents) {
+          const config = parent.globals?.[field]
+          if (!config) continue
+          if (globals[field] && JSON.stringify(globals[field]) !== JSON.stringify(config))
+            issue ||= '上游' + (field === 'dns' ? ' DNS ' : '基础') + '配置冲突，请在合并后统一配置'
+          globals[field] = config
+        }
+    }
+    if (!issue)
+      try {
+        if (kind === 'basic' || kind === 'dns' || kind === 'output')
+          globalOptions(globals, kind === 'output' && option === formats[1])
+        if ((kind === 'rename' || kind === 'chain') && option !== '停用') {
+          const processed = processRows(n.data, after, sourceIds, groups, rules)
+          after = processed.after
+          rules = processed.rules
+          if (!sample && kind === 'chain')
+            resolveDialers(
+              after.map((r) => privateData.get(r)!),
+              groups,
+            )
+        }
+      } catch (error) {
+        issue = (error as Error).message
+      }
     const providers: RuleProviders = Object.create(null)
     for (const table of [input?.providers, ...parents.map((p) => ruleSources.get(p))]) {
       if (!table) continue
@@ -433,6 +592,7 @@ export function simulate(
     }
     if (issue) after = []
     const res = {
+      globals,
       rules,
       before,
       after,

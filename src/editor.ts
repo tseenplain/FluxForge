@@ -40,7 +40,7 @@ function loadProjects() {
         continue
       }
     }
-    const active = sessionStorage.getItem(activeKey)
+    const active = sessionStorage.getItem(activeKey) ?? localStorage.getItem(activeKey)
     if (active && projects.has(active)) selected = active
   } catch {
     /* local storage is optional */
@@ -81,7 +81,7 @@ type Editor = Graph & {
   appendGroup: (id: string) => void
   appendGroupList: (id: string) => void
   moveGroup: (id: string, from: number, to: number, target?: string) => void
-  add: (kind: Kind, position?: XYPosition) => void
+  add: (kind: Kind, position?: XYPosition, processing?: Data['processing']) => void
   copy: () => void
   paste: () => void
   remove: () => void
@@ -249,7 +249,7 @@ export const useEditor = create<Editor>((set, get) => ({
     })
     focusGroup(target, index)
   },
-  add: (kind, position) => {
+  add: (kind, position, processing) => {
     const s = get()
     let nodes = s.nodes.map(unselect),
       edges = s.edges.map(unselect)
@@ -258,7 +258,7 @@ export const useEditor = create<Editor>((set, get) => ({
     const output = outputs.find((n) => n.selected) ?? (outputs.length === 1 ? outputs[0] : undefined)
     const between =
       edges.find((e) => e.id === s.insert) ??
-      (kind === 'rule' && !position && output ? edges.find((e) => e.target === output.id) : undefined)
+      (['rule','rename','chain','dns','basic'].includes(kind) && !position && output ? edges.find((e) => e.target === output.id) : undefined)
     const from = nodes.find((n) => n.id === between?.source)
     const to = nodes.find((n) => n.id === between?.target)
     const id = genId()
@@ -306,6 +306,7 @@ export const useEditor = create<Editor>((set, get) => ({
     while (nodes.some((n) => Math.abs(n.position.x - p.x) < width + 10 && Math.abs(n.position.y - p.y) < 180))
       p.y += 214
     const added = step(kind, id, p)
+    if (processing) added.data.processing = processing
     const count = nodes.filter((n) => n.data.kind === kind).length
     if (count) added.data.name += ' ' + (count + 1)
     if (kind === 'group') {
@@ -323,7 +324,7 @@ export const useEditor = create<Editor>((set, get) => ({
       library: false,
       insert: undefined,
       fit: s.fit + 1,
-      inspect: kind === 'group' || kind === 'rule' ? id : undefined,
+      inspect: ['group','rule','rename','chain','dns','basic'].includes(kind) ? id : undefined,
     })
   },
   copy: () => {
@@ -353,6 +354,16 @@ export const useEditor = create<Editor>((set, get) => ({
       dy += 210
     const usedListNames = new Set(s.nodes.filter((n) => n.data.kind === 'group').map((n) => stepName(n.data)))
     const nodes = clean(clip).nodes.map((n) => {
+      function remap(key: string) {
+        if (!key.startsWith('[')) return key
+        try {
+          const [id, name] = JSON.parse(key)
+          return JSON.stringify([ids.get(id) ?? id, name])
+        } catch { return key }
+      }
+      if (n.data.processing?.selected) n.data.processing.selected = n.data.processing.selected.map(remap)
+      if (n.data.processing?.targetKey) n.data.processing.targetKey = remap(n.data.processing.targetKey)
+      if (n.data.preview) n.data.preview = n.data.preview.map(p => ({...p,order:p.order?.map(remap)}))
       if (n.data.kind === 'group') {
         let i = 1
         let label = '代理组列表'
@@ -484,6 +495,7 @@ export function openWorkspace(id: string, draft = projects.get(id)) {
   projects.set(id, draft)
   try {
     sessionStorage.setItem(activeKey, id)
+    localStorage.setItem(activeKey, id)
   } catch {
     /* keep in memory */
   }

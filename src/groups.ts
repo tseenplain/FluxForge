@@ -20,8 +20,10 @@ export function validLayout(value: PreviewLayout[]) {
     [item.order, item.removed, item.added].every((list) =>
       list === undefined || (Array.isArray(list) && list.every((key) => typeof key === 'string'))))
 }
+// 排序使用首次建立的标识。节点显示名与订阅名称都可能在后续变更。
+export const sortNames = new WeakMap<{ name: string }, string>()
 export function previewKeys(rows: { name: string }[], ids: string[]) {
-  return memberRefs(rows, ids).map((ref) => JSON.stringify(ref))
+  return memberRefs(rows.map((row) => ({ name: sortNames.get(row) ?? row.name })), ids).map((ref) => JSON.stringify(ref))
 }
 export function ranked<T>(values: T[], order: string[] | undefined, key: (item: T) => string) {
   if (!order?.length) return values

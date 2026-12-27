@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 import { groupItems } from './groupLayout'
+import { inputRow } from './simulate'
+import { openInputs, writeInputs } from './projectStorage'
+import { refreshRows, editFields } from './refresh'
 import { checkDialers } from './simulate'
 import { nodeNames, type PreviewLayout } from './groups'
 import { create } from 'zustand'
@@ -15,17 +18,35 @@ import {
 } from './editor'
 import { identify, nodeSource, type Plan } from './workflowImport'
 import { Invalid, limit, parseSource, subscriptionAddress, type RowEdit } from './codec'
-import { simulate, exportFile, modifyRow, hasDialerReference, changeRows, restoreRows, project, copyRows, type RowChanges, type Row, type Results, type Source, type Sources, type Cache } from './simulate'
+import {
+  simulate,
+  exportFile,
+  modifyRow,
+  hasDialerReference,
+  changeRows,
+  restoreRows,
+  project,
+  copyRows,
+  type RowChanges,
+  type Row,
+  type Results,
+  type Source,
+  type Sources,
+  type Cache,
+} from './simulate'
 
 let cache: Cache = new Map()
-// Source text and edits never enter the persistent canvas draft; the current tab
-// can restore them on refresh without fetching subscriptions again.
+// 画布不含原始订阅。数据库按工程保存数据源及用户修改。
 type Loaded = { text: string; workflow: boolean; edits: [number, RowEdit][] } & Partial<RowChanges>
 const loadedText = new WeakMap<Source, Loaded>()
 const sessionKey = 'fluxforge.session.inputs.v1'
-let sourceTimer: number | undefined
-let storageWarned = false
-type Runtime = { sources: Sources; results: Results; paused: boolean; running: boolean }
+type Runtime = {
+  sources: Sources
+  results: Results
+  paused: boolean
+  running: boolean
+  storageFailed?: boolean
+}
 export const useRuntime = create<Runtime>(() => ({
   sources: new Map(),
   results: simulate(current(), new Map(), cache),
@@ -35,10 +56,11 @@ export const useRuntime = create<Runtime>(() => ({
 const get = useRuntime.getState
 const set = useRuntime.setState
 const inactive = new Map<string, Sources>()
+let switching = false
 window.addEventListener('storage', (event) => {
   if (event.key && event.newValue === null && event.storageArea === localStorage) {
     inactive.delete(event.key)
-    scheduleSources()
+    if (event.key.startsWith('fluxforge.editor.v1')) void persistSources(event.key, new Map())
   }
 })
 export function manageProject(action: 'create' | 'delete', value: string) {
@@ -49,7 +71,7 @@ export function manageProject(action: 'create' | 'delete', value: string) {
     else {
       deleteProject(value)
       inactive.delete(value)
-      scheduleSources()
+      void persistSources(value, new Map())
     }
   } catch (error) {
     if (error instanceof DOMException) return '本地存储操作失败，请检查浏览器存储权限和可用空间'
@@ -71,6 +93,7 @@ export function importWorkflow(plan: Plan, text: string) {
     inactive.set(id, new Map([['input', plan.source]]))
   }
   openWorkspace(id, plan.draft)
+  void persistSources(id, get().sources)
   current().show('已创建工作流 · ' + plan.draft.title)
   return true
 }
@@ -85,7 +108,12 @@ useEditor.subscribe((s, old) => {
     cache.clear()
     const sources = inactive.get(s.workspace) ?? new Map()
     inactive.delete(s.workspace)
-    set({ sources, results: simulate(s, sources, cache) })
+    switching = true
+    try {
+      set({ sources, results: simulate(s, sources, cache) })
+    } finally {
+      switching = false
+    }
     return
   }
   if (s.nodes === old.nodes && s.edges === old.edges) return
@@ -127,99 +155,124 @@ function parsedSource(mode: string, raw: string, text: string, workflow = false)
   return source
 }
 
-function persistSources() {
-  const all = new Map(inactive).set(current().workspace, get().sources)
-  const entries = Array.from(all).flatMap(([workspace, sources]) =>
-    Array.from(sources, ([id, source]) => {
-      const loaded = loadedText.get(source)
-      return {
-        workspace,
-        id,
-        mode: source.mode,
-        raw: source.raw,
-        text: loaded?.text === source.raw ? undefined : loaded?.text,
-        parsed: !!source.rows && !!loaded,
-        workflow: loaded?.workflow,
-        edits: loaded?.edits,
-        kept: loaded?.kept,
-        added: loaded?.added,
-        error: source.error,
-      }
-    }).filter((entry) => entry.raw || entry.parsed),
-  )
+type SavedInput = Partial<Loaded> & {
+  workspace: string
+  id: string
+  mode: string
+  raw: string
+  parsed: boolean
+  error?: string
+}
+function storageError() {
+  set({ storageFailed: true })
+  current().show('工程数据源未能持久保存，请检查浏览器权限和存储空间')
+}
+
+async function persistSources(workspace: string, sources: Sources) {
+  const entries: SavedInput[] = []
+  for (const [id, source] of sources) {
+    const loaded = loadedText.get(source)
+    if (!source.raw && !loaded) continue
+    entries.push({
+      ...loaded,
+      workspace,
+      id,
+      mode: source.mode,
+      raw: source.raw,
+      error: source.error,
+      text: loaded?.text === source.raw ? undefined : loaded?.text,
+      parsed: !!source.rows && !!loaded,
+    })
+  }
   try {
-    if (entries.length) sessionStorage.setItem(sessionKey, JSON.stringify({ entries }))
-    else sessionStorage.removeItem(sessionKey)
-    storageWarned = false
+    await writeInputs(workspace, entries)
+    if (workspace === current().workspace) set({ storageFailed: false })
     return true
   } catch {
-    // Never resurrect an earlier snapshot after an edit or source deletion.
-    try { sessionStorage.removeItem(sessionKey) } catch { /* unavailable */ }
-    if (!storageWarned) {
-      storageWarned = true
-      current().show('浏览器临时存储失败，刷新后可能需要重新导入')
-    }
+    storageError()
     return false
   }
 }
-function scheduleSources() {
-  window.clearTimeout(sourceTimer)
-  sourceTimer = window.setTimeout(persistSources, 180)
-}
-export function manualSave() {
-  window.clearTimeout(sourceTimer)
+export async function manualSave() {
   const canvas = saveWorkspace()
-  const sources = persistSources()
-  current().show(canvas && sources ? '已手动保存工程和本页数据源' : '部分保存失败，请检查浏览器存储空间')
+  const workspace = current().workspace
+  const sources = await persistSources(workspace, get().sources)
+  if (workspace === current().workspace)
+    current().show(
+      canvas && sources ? '已保存工程和数据源到当前浏览器' : '部分保存失败，请检查浏览器存储空间',
+    )
 }
-useRuntime.subscribe((s, old) => {
-  if (s.sources !== old.sources) scheduleSources()
-})
-window.addEventListener('pagehide', () => {
-  window.clearTimeout(sourceTimer)
-  persistSources()
-})
 
-try {
-  const legacyKey = 'fluxforge.dev.reload'
-  const saved = sessionStorage.getItem(sessionKey)
-  const legacy = sessionStorage.getItem(legacyKey)
-  sessionStorage.removeItem(legacyKey)
-  if (saved || legacy) {
-    const restored = JSON.parse(saved ?? legacy!)
-    const entries = (!saved && Date.now() - restored.time >= 60000) ? [] : restored.entries
-    const sources: Sources = new Map()
-    if (Array.isArray(entries)) {
-      for (const { workspace = current().workspace, id, mode, raw, text, parsed, workflow, edits, kept, added, error } of entries) {
-        const active = workspace === current().workspace
-        const draft = active ? current() : projectDraft(workspace)
-        if (typeof raw !== 'string' || !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)) continue
-        const target = active ? sources : (inactive.get(workspace) ?? new Map())
-        if (!active) inactive.set(workspace, target)
-        try {
-          let source: Source = parsed
-            ? parsedSource(mode, raw, text ?? raw, workflow ?? draft.nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)))
-            : { mode, raw, error }
-          if (source.rows && Array.isArray(edits)) {
-            const metadata = { ...loadedText.get(source)!, edits, kept, added }
-            source = restoreRows(source, metadata)
-            loadedText.set(source, metadata)
-          }
-          target.set(id, source)
-        } catch (e) {
-          target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
+export async function restoreProjects() {
+  const sources: Sources = new Map()
+  try {
+    const entries = (await openInputs<SavedInput>()).flat()
+    const existing = new Set(entries.map((entry) => entry.workspace))
+    const migrated = new Set<string>()
+    const saved = sessionStorage.getItem(sessionKey)
+    if (saved) {
+      for (const entry of JSON.parse(saved).entries ?? []) {
+        if (!existing.has(entry.workspace)) {
+          entries.push(entry)
+          migrated.add(entry.workspace)
         }
+      }
+    }
+    for (const entry of entries) {
+      const { workspace, id, mode, raw, text, parsed, workflow, error } = entry
+      const active = workspace === current().workspace
+      const draft = active ? current() : projectDraft(workspace)
+      if (
+        typeof raw !== 'string' ||
+        !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)
+      )
+        continue
+      const target = active ? sources : (inactive.get(workspace) ?? new Map())
+      if (!active) inactive.set(workspace, target)
+      try {
+        if (!parsed) {
+          target.set(id, { mode, raw, error })
+          continue
+        }
+        const base = parsedSource(mode, raw, text ?? raw, workflow)
+        // 旧会话以当时的显示名称排序，迁移后保留原排序键。
+        const previous = new Map(entry.edits)
+        const legacyNames =
+          saved && !entry.sortNames && migrated.has(workspace)
+            ? (entry.kept ?? base.rows!.map((_, i) => i)).map(
+                (i, pos) => previous.get(pos)?.name ?? base.rows![i].name,
+              )
+            : undefined
+        const metadata: Loaded = {
+          ...loadedText.get(base)!,
+          edits: entry.edits ?? [],
+          kept: entry.kept,
+          added: entry.added,
+          sortNames: entry.sortNames ?? legacyNames,
+        }
+        const source = restoreRows(base, metadata)
+        loadedText.set(source, metadata)
+        target.set(id, source)
+      } catch (e) {
+        target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
       }
     }
     if (sources.size) {
       set({ sources })
       calculate()
-      current().show('已恢复本页 ' + sources.size + ' 路数据源')
     }
-    persistSources()
+    const savedAll = await Promise.all(
+      [...migrated].map((id) =>
+        persistSources(id, id === current().workspace ? sources : (inactive.get(id) ?? new Map())),
+      ),
+    )
+    if (savedAll.every(Boolean)) sessionStorage.removeItem(sessionKey)
+  } catch {
+    storageError()
   }
-} catch {
-  current().show('浏览器临时数据源恢复失败，请重新导入')
+  useRuntime.subscribe((s, old) => {
+    if (!switching && s.sources !== old.sources) void persistSources(current().workspace, s.sources)
+  })
 }
 
 // 先在独立结果上检查所有分支，再一次替换各路来源，避免跨输入批量删除只完成一部分。
@@ -235,16 +288,17 @@ export function manageRows(
   let count = 0
   try {
     if (action && 'remove' in action) {
+      const remove = new Set([...action.remove].map(inputRow))
       for (const [id, source] of state.sources) {
-        if (!source.rows?.some((r) => action.remove.has(r))) continue
+        if (!source.rows?.some((r) => remove.has(r))) continue
         const loaded = loadedText.get(source)
         if (!loaded) return '来源未就绪，请重新导入'
-        const { next, metadata } = changeRows(source, loaded, action.remove)
+        const { next, metadata } = changeRows(source, loaded, remove)
         count += source.rows.length - next.rows!.length
         loadedText.set(next, { ...loaded, ...metadata })
         sources.set(id, next)
       }
-      if (!count || count !== action.remove.size) return '预览已变化，请重新选择节点'
+      if (!count || count !== remove.size) return '预览已变化，请重新选择节点'
     } else if (action) {
       const { id, text } = action
       const input = graph.nodes.find((n) => n.id === id && n.data.kind === 'input')
@@ -275,14 +329,19 @@ export function manageRows(
     for (const [id, result] of results) {
       const previous = state.results.get(id)
       if (!previous || previous === result || previous.issue) continue
-      if (result.issue && result.issue !== '结果为空，已停止导出' &&
-          !(convert && previous.sample && ['请勿混合示例与真实来源', '上游未就绪'].includes(result.issue)))
+      if (
+        result.issue &&
+        result.issue !== '结果为空，已停止导出' &&
+        !(convert && previous.sample && ['请勿混合示例与真实来源', '上游未就绪'].includes(result.issue))
+      )
         return result.issue
       // 同名节点重新编号后，旧规则可能仍合法却指向另一条连接。
       if (result.rules.length && !previous.sample && !result.issue) {
         const targets = new Set(result.rules.map((r) => r.target))
         const names = nodeNames(previous.after, previous.groups, true)
-        const updated = new Map(nodeNames(result.after, result.groups, true).map((name, i) => [name, result.after[i]]))
+        const updated = new Map(
+          nodeNames(result.after, result.groups, true).map((name, i) => [name, result.after[i]]),
+        )
         if (names.some((name, i) => targets.has(name) && updated.get(name) !== previous.after[i]))
           return '操作会改变规则指向的节点，请先调整规则目标'
       }
@@ -291,7 +350,11 @@ export function manageRows(
     if (layout) graph.edit(layout.target, { preview: layout.preview })
     cache = nextCache
     set({ sources, results })
-    current().show(action ? ('remove' in action ? '已删除 ' : '已添加 ') + count + ' 个源节点 · 已按工作流重算' : '已更新预览和导出配置')
+    current().show(
+      action
+        ? ('remove' in action ? '已删除 ' : '已添加 ') + count + ' 个源节点 · 已按工作流重算'
+        : '已更新预览和导出配置',
+    )
     return ''
   } catch (e) {
     return e instanceof Invalid ? e.message : '节点操作失败，请检查内容和来源'
@@ -312,19 +375,45 @@ export function editPreviewRow(row: Row, patch: RowEdit): string {
     if (replacement.name !== row.name) {
       // Keep explicit references valid; do not silently change another node's selected members.
       const matchesName = (value: string) => value === row.name || value.startsWith(row.name + ' (')
-      const hasPicked = current().nodes.some((n) => groupItems(n.data).some((g) =>
-        g.group.picks?.some((p) => typeof p === 'string' ? matchesName(p) : p[0] === id && matchesName(p[1])),
-      ))
-      const referenced = current().nodes.some((n) => n.data.rules?.some((rule) => matchesName(rule.target))) ||
-        hasDialerReference([...state.sources.values()].flatMap((s) => s.rows ?? []), row.name)
-      if (hasPicked || referenced) return '该名称已被手选成员、规则或中转引用，请先调整引用；仍可修改服务器和端口'
+      const hasPicked = current().nodes.some((n) =>
+        groupItems(n.data).some((g) =>
+          g.group.picks?.some((p) =>
+            typeof p === 'string' ? matchesName(p) : p[0] === id && matchesName(p[1]),
+          ),
+        ),
+      )
+      const referenced =
+        current().nodes.some((n) => n.data.rules?.some((rule) => matchesName(rule.target))) ||
+        hasDialerReference(
+          [...state.sources.values()].flatMap((s) => s.rows ?? []),
+          row.name,
+        )
+      if (hasPicked || referenced)
+        return '该名称已被手选成员、规则或中转引用，请先调整引用；仍可修改服务器和端口'
     }
     const rows = [...source.rows!]
     rows[index] = replacement
     const next = { ...source, rows }
     const edits = metadata.edits.filter(([i]) => i !== index)
     // 保存空字符串以区分主动清除中转和旧编辑记录中未修改的字段。
-    edits.push([index, { name: replacement.name, server: replacement.server, port: replacement.port, dialer: replacement.dialer ?? '' }])
+    const priorEdit = metadata.edits.find(([i]) => i === index)?.[1]
+    const priorBase =
+      priorEdit && !priorEdit.fields ? parseSource(metadata.text)[metadata.kept?.[index] ?? index] : undefined
+    const fields = new Set(
+      priorEdit?.fields ??
+        (priorBase ? editFields.filter((field) => (row[field] ?? '') !== (priorBase[field] ?? '')) : []),
+    )
+    for (const field of editFields) if (replacement[field] !== row[field]) fields.add(field)
+    edits.push([
+      index,
+      {
+        name: replacement.name,
+        server: replacement.server,
+        port: replacement.port,
+        dialer: replacement.dialer ?? '',
+        fields: [...fields],
+      },
+    ])
     if (replacement.dialer !== row.dialer) {
       const trial = simulate(current(), new Map(state.sources).set(id, next))
       let checked = false
@@ -336,9 +425,10 @@ export function editPreviewRow(row: Row, patch: RowEdit): string {
       }
       if (!checked && replacement.dialer) {
         const relevant = [...trial.values()].filter((r) => r.after.includes(replacement))
-        const context = relevant.find((r) => r.groups.some((g) => (g.origin ?? g.name) === replacement.dialer))
-          ?? relevant.find((r) => r.after.some((other) => other.name === replacement.dialer))
-          ?? trial.get(id)!
+        const context =
+          relevant.find((r) => r.groups.some((g) => (g.origin ?? g.name) === replacement.dialer)) ??
+          relevant.find((r) => r.after.some((other) => other.name === replacement.dialer)) ??
+          trial.get(id)!
         checkDialers(context)
       }
     }
@@ -373,6 +463,36 @@ export async function readInput(mode: string, raw: string, file?: File, signal?:
   }
   return text
 }
+// 另一输入的手动中转可指向本次刷新的节点。只跟随原来唯一且已确认匹配的目标。
+function followRelays(sources: Sources, id: string, renames: Map<string, string>) {
+  for (const [key, source] of sources) {
+    if (key === id) continue
+    for (const row of source.rows ?? []) renames.delete(row.name)
+  }
+  for (const [key, source] of sources) {
+    const loaded = loadedText.get(source)
+    if (key === id || !loaded || !source.rows || source.busy) continue
+    const edits = new Map(loaded.edits)
+    const rows = [...source.rows]
+    let changed = false
+    rows.forEach((row, i) => {
+      if (!row.dialer || row.dialer === 'DIRECT') return
+      const dialer = renames.get(row.dialer)
+      if (!dialer || dialer === row.dialer) return
+      const patch = edits.get(i)
+      if (!patch?.fields?.includes('dialer')) return
+      const updated = { ...patch, dialer }
+      rows[i] = modifyRow(row, updated)
+      edits.set(i, updated)
+      changed = true
+    })
+    if (changed) {
+      const next = { ...source, rows }
+      loadedText.set(next, { ...loaded, edits: [...edits] })
+      sources.set(key, next)
+    }
+  }
+}
 export async function loadSource(id: string, file?: File) {
   const mode = current().nodes.find((n) => n.id === id)?.data.option
   if (!mode || mode.startsWith('示例')) return
@@ -384,23 +504,49 @@ export async function loadSource(id: string, file?: File) {
     if (!address) return
     raw = address
   }
-  const task = { mode, raw, busy: true }
+  const saved = old && !file && mode === '订阅链接' && raw === old.raw ? loadedText.get(old) : undefined
+  const task = { ...(saved ? old : {}), mode, raw, busy: true }
+  if (saved) loadedText.set(task, saved)
   put(id, task)
   try {
     const text = await readInput(mode, task.raw, file)
     if (get().sources.get(id) !== task) return
-    const source = parsedSource(
+    let source = parsedSource(
       mode,
       file ? text : task.raw,
       text,
-      current().nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
+      saved?.workflow ?? current().nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
     )
+    if (old && saved) {
+      const merged = refreshRows(old, saved, source, text)
+      source = merged.source
+      loadedText.set(source, { ...saved, ...merged.changes, text })
+      const sources = new Map(get().sources)
+      const baseline = simulate(current(), sources.set(id, old))
+      followRelays(sources, id, merged.renames)
+      const results = simulate(current(), sources.set(id, source))
+      for (const [key, result] of results) {
+        if (!baseline.get(key)?.issue && result.issue) throw new Invalid(result.issue)
+      }
+      source.refreshInfo = merged.summary
+      set({ sources })
+      calculate(undefined, true)
+      current().show(merged.summary)
+      return
+    }
     put(id, source)
     if (get().paused) calculate(id)
     current().show('已导入 ' + source.rows!.length + ' 条节点记录')
   } catch (e) {
     if (get().sources.get(id) !== task) return
     const error = e instanceof Invalid ? e.message : '导入失败，请检查来源或本机服务'
+    if (old && saved) {
+      const fallback = { ...old, refreshInfo: '刷新失败，保留上次结果 · ' + error }
+      loadedText.set(fallback, saved)
+      put(id, fallback)
+      if (get().paused) calculate(id)
+      return current().show(fallback.refreshInfo)
+    }
     put(id, { mode, raw: task.raw, error })
     current().show(error)
   }

@@ -1,6 +1,7 @@
 import { groupItems, groupPatch, rowId, stepName, type GroupItem } from './groupLayout'
 import './groupList.css'
 import { RulePanel } from './RuleEditor'
+import { ProcessingPanel } from './ProcessingPanel'
 import { ruleLine } from './rules'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent, ReactNode } from 'react'
@@ -8,6 +9,9 @@ import { Handle, Position, BaseEdge, getBezierPath, EdgeLabelRenderer, useViewpo
 import type { NodeProps, EdgeProps } from '@xyflow/react'
 import {
   Activity,
+  Link2,
+  TextCursorInput,
+  Server,
   ArrowDownAZ,
   Box,
   ChevronDown,
@@ -38,6 +42,7 @@ import { formats } from './codec'
 import {
   memberNames,
   memberRefs,
+  previewKeys,
   nodeNames,
   protocols,
   scopes,
@@ -60,6 +65,10 @@ const icons = {
   input: Globe,
   dedupe: Layers,
   filter: Filter,
+  chain: Link2,
+  dns: Server,
+  basic: SlidersHorizontal,
+  rename: TextCursorInput,
   merge: Merge,
   sort: ArrowDownAZ,
   group: Network,
@@ -157,7 +166,11 @@ export function Card({ data, id }: NodeProps<Step>) {
             <div className="config">
               <span>{spec.field}</span>
               <b>
-                {kind === 'rule' && option === '启用'
+                {kind === 'chain' && option === '设置中转'
+                  ? data.processing?.targetKey
+                    ? res.after[previewKeys(res.after, res.sourceIds).indexOf(data.processing.targetKey)]?.name ?? '目标缺失'
+                    : data.processing?.target || '未指定'
+                  : kind === 'rule' && option === '启用'
                   ? (data.rules ?? []).filter((r) => !r.disabled).length + ' 条启用'
                   : option}
               </b>
@@ -759,6 +772,8 @@ export function Inspector({ node }: { node: Step }) {
         </select>
       </label>
       </>}
+      {['chain','rename','filter','basic','dns'].includes(kind) &&
+        <ProcessingPanel node={node} parent={incoming && results.get(incoming.source)} />}
       {kind === 'rule' && (
         <RulePanel
           rules={node.data.rules ?? []}
@@ -954,9 +969,10 @@ export function Inspector({ node }: { node: Step }) {
             <button onClick={() => changeInput(node.id, option, '')}>清空</button>
           </div>
           <p>
-            仅保存在当前标签页，刷新可恢复；清空或关闭标签页后需重新导入。
+            数据源及凭证保存在当前浏览器，关闭页面后可恢复。清空输入将删除本地记录。
             {option === '订阅链接' ? '地址明文显示，由本机服务读取。' : '本地解析，最大 1 MiB。'}
           </p>
+          {source?.refreshInfo && <p role="status">{source.refreshInfo}</p>}
           {!!source?.sourceGroups && (
             <p>
               来源包含 {source.sourceGroups} 个代理组。

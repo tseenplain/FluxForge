@@ -7,6 +7,7 @@ import {
   ChevronUp,
   ClipboardPaste,
   Copy,
+  Network,
   Download,
   FileCode2,
   GripVertical,
@@ -21,14 +22,16 @@ import {
   Trash2,
 } from 'lucide-react'
 import { IconButton, PreviewContext } from './parts'
-import { focusGroup, useEditor } from './editor'
-import { canEditRow, copyRows, exportFile, type Row } from './simulate'
+import { current, update, focusGroup, useEditor } from './editor'
+import { canEditRow, copyRows, exportFile, inputRow, type Row } from './simulate'
 import { upstreamInputs } from './model'
 import { download, editPreviewRow, manageRows, outputName } from './runtime'
 import { memberNames, nodeNames, previewKeys } from './groups'
 import { ProxyView, proxyListing, Relay } from './ProxyView'
 import { NodeDialog, type NodeAction } from './PreviewNodes'
 import { RulePreview } from './RuleEditor'
+import { Relations } from './Relations'
+import './processing.css'
 
 const flags: Record<string, React.ReactNode> = {
   hk: (
@@ -219,7 +222,7 @@ function RowEditor({ row, close }: { row: Row; close: () => void }) {
             </label>
           </>
         )}
-        <p>修改将应用到原输入节点和下游输出，协议及私密凭证保持不变。强制刷新订阅后，以新来源为准。</p>
+        <p>修改将应用到原输入和下游输出。订阅刷新时保留已匹配节点的手动修改，凭证随来源更新。</p>
         {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" className="action" onClick={close}>
@@ -281,8 +284,8 @@ function FilePreview({ currentId }: { currentId?: string }) {
   )
 }
 
-const tabs = ['节点预览', '输出文件', '输入对比', '原始数据', '运行日志']
-const icons = [LayoutGrid, FileCode2, ArrowLeftRight, Braces, Terminal]
+const tabs = ['节点预览', '输出文件', '输入对比', '原始数据', '运行日志', '关系预览']
+const icons = [LayoutGrid, FileCode2, ArrowLeftRight, Braces, Terminal, Network]
 export function Preview() {
   const { nodes, edges, inspect, groupFocus, show } = useEditor()
   const { results, running } = useContext(PreviewContext)
@@ -443,6 +446,16 @@ export function Preview() {
   function remove() {
     if (chosen.size) setAction({ mode: 'remove', rows: new Set(chosenRows), members })
   }
+  function applyUnit(kind: 'rename' | 'chain') {
+    if (!node) return
+    const edge = edges.find((e) => e.target === node.id)
+    if (!edge || !res) return
+    const keys = previewKeys(res.after, res.sourceIds)
+    const selected = keys.filter((_, i) => chosen.has(res.after[i]))
+    setFull(false)
+    update({ insert: edge.id })
+    current().add(kind, undefined, { selected })
+  }
   return (
     <section
       tabIndex={-1}
@@ -565,6 +578,12 @@ export function Preview() {
               <span>
                 已选 {chosen.size} / {available.size}
               </span>
+              {!!chosenRows.length && node.data.kind === 'output' && (
+                <>
+                  <button onClick={() => applyUnit('rename')}>批量重命名</button>
+                  <button onClick={() => applyUnit('chain')}>链式代理</button>
+                </>
+              )}
               <button disabled={!chosen.size} onClick={copy} title="复制完整节点配置（含凭证） · Ctrl+C">
                 <Copy />
                 复制
@@ -611,6 +630,8 @@ export function Preview() {
             </div>
           ) : !res || res.issue ? (
             <p>{res?.issue || '请添加单元'}</p>
+          ) : tab === 5 ? (
+            <Relations result={res} />
           ) : tab === 3 ? (
             <pre>{JSON.stringify(routing ? res.rules : res.after, null, 2)}</pre>
           ) : tab === 2 ? (
@@ -658,7 +679,7 @@ export function Preview() {
           )}
         </div>
       )}
-      {editingRow && <RowEditor row={editingRow} close={() => setEditingRow(undefined)} />}
+      {editingRow && <RowEditor row={inputRow(editingRow)} close={() => setEditingRow(undefined)} />}
       {action && node && (
         <NodeDialog
           action={action}

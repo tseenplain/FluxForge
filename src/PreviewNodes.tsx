@@ -262,7 +262,7 @@ export function NodeDialog({
                 />
               </label>
             )}
-            {pasted.rows && <p>节点沿用当前工作流的分组、筛选和去重设置。重新导入或强制刷新来源会覆盖本页节点修改。</p>}
+            {pasted.rows && <p>节点沿用当前工作流的分组、筛选和去重设置。刷新同一订阅会保留手动添加的节点。</p>}
             {!!pasted.names.length && <p>将向目标组添加成员引用 · {pasted.names.join('、')}</p>}
           </>
         )}

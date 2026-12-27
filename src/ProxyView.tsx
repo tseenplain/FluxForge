@@ -7,6 +7,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Globe2,
+  GripVertical,
+  Route,
   Layers3,
   MousePointer2,
   Pencil,
@@ -17,11 +19,13 @@ import {
 } from 'lucide-react'
 import { memberNames, nodeNames, type Group } from './groups'
 import { rowId, type GroupFocus } from './groupLayout'
-import type { Row } from './simulate'
+import { canEditRow, type Row } from './simulate'
 import './proxyView.css'
 
 type Props = {
-  hasRules: boolean
+  listing: ReturnType<typeof proxyListing>
+  checkbox: (row: Row | string, name: string) => ReactNode
+  drag: (group: string, key: string) => React.HTMLAttributes<HTMLElement>
   rows: Row[]
   groups: Group[]
   query: string
@@ -31,25 +35,22 @@ type Props = {
   choices: Map<string, string>
   choose: (key: string, name: string) => void
   editGroup: (id: string) => void
+  editRow: (row: Row) => void
 }
 const icons = { 手动选择: MousePointer2, 自动测速: Zap, 故障转移: ShieldCheck, 负载均衡: Shuffle }
+
+export function Relay({ row, groups = [] }: { row: Row; groups?: Group[] }) {
+  if (!row.dialer) return null
+  const target = groups.find((g) => g.origin === row.dialer)?.name ?? row.dialer
+  return <span className="relayTag" title={'dialer-proxy · 经由 ' + target} aria-label={'中转至 ' + target}>
+    <Route /><span>{target}</span>
+  </span>
+}
 
 // 删除一行后后续行会复用旧序号，不能把模拟选择转移给其他组。
 const choiceKey = (g: Group) => JSON.stringify([g.id, g.name])
 
-export function ProxyView({
-  hasRules,
-  rows,
-  groups,
-  query,
-  setQuery,
-  flags,
-  focus,
-  choices,
-  choose,
-  editGroup,
-}: Props) {
-  const current = focus && rowId(focus.id, focus.index)
+export function proxyListing(rows: Row[], groups: Group[], hasRules: boolean, query: string) {
   // The graph is evaluated in dependency order. Show groups in the subscription's order.
   const ordered = groups.some((g) => g.orderEdited) ? groups : [...groups].sort((a, b) => (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity))
   const groupMap = new Map(groups.map((g) => [g.name, g]))
@@ -65,18 +66,7 @@ export function ProxyView({
   }))
   if (others.length)
     sections.push({ id: '', label: groups.length ? '未分组节点' : '全部节点', members: others })
-  const initial = groups.find((g) => g.id === current)?.id ?? sections[0]?.id
-  const [expanded, setExpanded] = useState(() => new Set([initial]))
-  const headers = useRef(new Map<string, HTMLButtonElement>())
   const filter = query.trim().toLowerCase()
-  useEffect(() => {
-    if (!current) return
-    setExpanded(new Set([current]))
-    const frame = requestAnimationFrame(() =>
-      headers.current.get(current)?.scrollIntoView({ block: 'start' }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [focus, current])
   const matches = (s: string) => s.toLowerCase().includes(filter)
   const visible = sections
     .map((section) => {
@@ -86,12 +76,44 @@ export function ProxyView({
           : section.members.filter((name) => {
               const row = byName.get(name)
               return (
-                matches(name) || (row && matches([row.protocol, row.region, row.server, row.port].join(' ')))
+                matches(name) || (row && matches([row.protocol, row.region, row.server, row.port, row.dialer].join(' ')))
               )
             })
       return { ...section, hits }
     })
     .filter((s) => s.hits.length > 0)
+  const hits = new Set(visible.flatMap((s) => s.hits))
+  return { sections, visible, names, byName, groupMap, filter, matches: rows.filter((_, i) => hits.has(names[i])) }
+}
+
+export function ProxyView({
+  listing,
+  checkbox,
+  drag,
+  rows,
+  groups,
+  query,
+  setQuery,
+  flags,
+  focus,
+  choices,
+  choose,
+  editGroup,
+  editRow,
+}: Props) {
+  const { sections, visible, names, byName, groupMap, filter } = listing
+  const current = focus && rowId(focus.id, focus.index)
+  const initial = groups.find((g) => g.id === current)?.id ?? sections[0]?.id
+  const [expanded, setExpanded] = useState(() => new Set([initial]))
+  const headers = useRef(new Map<string, HTMLButtonElement>())
+  useEffect(() => {
+    if (!current) return
+    setExpanded(new Set([current]))
+    const frame = requestAnimationFrame(() =>
+      headers.current.get(current)?.scrollIntoView({ block: 'start' }),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [focus, current])
   const all = sections.every((s) => expanded.has(s.id))
   function toggle(id: string) {
     const next = new Set(expanded)
@@ -221,7 +243,7 @@ export function ProxyView({
                           {row ? (
                             <>
                               <b className={'badge ' + row.protocol}>{row.protocol}</b>
-                              {row.region !== '未知' && <span>{row.region}</span>}
+                              {row.dialer ? <Relay row={row} groups={groups} /> : row.region !== '未知' && <span>{row.region}</span>}
                             </>
                           ) : child ? (
                             <>
@@ -241,7 +263,9 @@ export function ProxyView({
                     </>
                   )
                   return (
-                    <div key={name} className={'proxyTile' + (active ? ' picked' : '')}>
+                    <div key={name} className={'proxyTile' + (active ? ' picked' : '')} {...drag(g?.name ?? '', name)}>
+                      <GripVertical className="rowGrip" aria-label="拖动排序" />
+                      {checkbox(row ?? JSON.stringify([label, name]), name)}
                       {manual ? (
                         <button
                           className="proxyBody"
@@ -253,6 +277,11 @@ export function ProxyView({
                         </button>
                       ) : (
                         <div className="proxyBody">{inner}</div>
+                      )}
+                      {row && canEditRow(row) && (
+                        <button className="proxyJump" title={'编辑节点 ' + name} aria-label={'编辑节点 ' + name} onClick={() => editRow(row)}>
+                          <Pencil />
+                        </button>
                       )}
                       {child && (
                         <button

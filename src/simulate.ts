@@ -1,6 +1,7 @@
 import { groupItems, rowId } from './groupLayout.ts'
+import { arrangeMembers, previewKeys, ranked } from './groups.ts'
 import { groupIssue, inheritGroups, makeGroup, type Group, type Strategy } from './groups.ts'
-import { exportIssue, formats, Invalid, resolveDialers, serialize, type Profile } from './codec.ts'
+import { clipboardItems, editProfile, exportIssue, formats, Invalid, limit, parseSource, resolveDialers, serialize, type Profile, type RowEdit } from './codec.ts'
 import { continuation, type Graph, type Step } from './model.ts'
 import { formatRuleIssue, ruleIssue, type Rule, type RuleProviders } from './rules.ts'
 import { fromDefinition, memberRefs, nodeNames, pickMembers, type Definition } from './groups.ts'
@@ -25,7 +26,7 @@ const records = Array.from({ length: 24 }, (_, i) => {
     port: seq % 2 ? 443 : 8443,
   }
 })
-export type Row = (typeof records)[number]
+export type Row = (typeof records)[number] & { dialer?: string }
 export type Result = {
   rules: Rule[]
   sourceIds: string[]
@@ -46,12 +47,14 @@ export type Source = {
   busy?: boolean
   sourceGroups?: number
   requiredGroups?: Group[]
+  removedNames?: Set<string>
 }
 export type Sources = Map<string, Source>
 const privateData = new WeakMap<Row, Profile>()
 // 保留规则集的原始来源配置，但不让其中的下载地址出现在预览或持久化草稿里。
 const ruleSources = new WeakMap<Result, RuleProviders>()
 const definitions = new WeakMap<Row, Map<string, Definition>>()
+const originalNames = new WeakMap<Row, string>()
 export function registerGroups(rows: Row[], groups: Definition[]) {
   const defs = new Map(groups.map((g) => [g.name, g]))
   for (const row of rows) definitions.set(row, defs)
@@ -80,10 +83,87 @@ export function project(p: Profile): Row {
     name: p.name,
     server: p.server,
     protocol: labels[p.type],
+    ...(p.dialer ? { dialer: p.dialer } : {}),
     port: p.port,
   }
   privateData.set(row, p)
   return row
+}
+export function canEditRow(row: Row) {
+  return privateData.has(row)
+}
+export function copyRows(rows: Row[]) {
+  if (!rows.length || !rows.every(canEditRow)) throw new Invalid('请选择真实节点')
+  const proxies = clipboardItems(rows.map((row) => privateData.get(row)!))
+  const text = JSON.stringify({ proxies })
+  if (new TextEncoder().encode(text).length > limit) throw new Invalid('节点配置超过 1 MiB，请减少节点数量')
+  return text
+}
+
+// 原始行按下标保留，增补行独立保存，避免把整个订阅和规则集再写入一次。
+export type RowChanges = { kept: number[]; added?: string; edits: [number, RowEdit][] }
+function retainRows(source: Source, indices: number[]): Source {
+  const before = source.rows!
+  const positions: number[] = []
+  const rows = indices.map((i, pos) => {
+    if (!Number.isInteger(i) || !before[i] || positions[i] !== undefined) throw new Invalid('节点序号无效')
+    positions[i] = pos
+    return before[i]
+  })
+  const removedNames = new Set(source.removedNames)
+  before.forEach((row, i) => {
+    if (positions[i] === undefined && definitions.get(row)?.size) removedNames.add(originalNames.get(row) ?? row.name)
+  })
+  const requiredGroups = source.requiredGroups &&
+    inheritGroups([{ after: before, groups: source.requiredGroups }], positions)
+  return { ...source, rows, removedNames, requiredGroups }
+}
+
+export function changeRows(
+  source: Source,
+  changes: Partial<RowChanges>,
+  remove: Set<Row>,
+  append: Row[] = [],
+) {
+  const before = source.rows!
+  const kept = changes.kept ?? before.map((_, i) => i)
+  const indices = before.flatMap((r, i) => remove.has(r) ? [] : [i])
+  if (indices.length + append.length > 1000) throw new Invalid('单个输入最多支持 1000 条记录')
+  const next = retainRows(source, indices)
+  const originals = indices.filter((i) => i < kept.length)
+  const edits = new Map(changes.edits)
+  const added = next.rows!.slice(originals.length).concat(append)
+  next.rows!.push(...append)
+  const metadata: RowChanges = {
+    kept: originals.map((i) => kept[i]),
+    added: added.length ? copyRows(added) : undefined,
+    edits: originals.flatMap<[number, RowEdit]>((i, j) => edits.has(i) ? [[j, edits.get(i)!]] : []),
+  }
+  return { next, metadata }
+}
+
+export function restoreRows(source: Source, changes: Partial<RowChanges>) {
+  const next = changes.kept ? retainRows(source, changes.kept) : source
+  if (changes.added) next.rows!.push(...parseSource(changes.added).map(project))
+  for (const [index, patch] of changes.edits ?? []) {
+    if (Number.isInteger(index) && next.rows![index]) next.rows![index] = modifyRow(next.rows![index], patch)
+  }
+  return next
+}
+export function hasDialerReference(rows: Row[], name: string) {
+  return rows.some((row) => privateData.get(row)?.dialer === name)
+}
+export function checkDialers(result: Result) {
+  resolveDialers(result.after.map((row) => privateData.get(row)!), result.groups)
+}
+export function modifyRow(row: Row, edit: RowEdit): Row {
+  const profile = privateData.get(row)
+  if (!profile) throw new Invalid('示例数据不可编辑，请先导入真实节点')
+  const changed = project(editProfile(profile, edit))
+  const defs = definitions.get(row)
+  if (defs) definitions.set(changed, defs)
+  originalNames.set(changed, originalNames.get(row) ?? row.name)
+  return changed
 }
 export function countUnverified(rows: Row[]) {
   return rows.filter((row) => privateData.get(row)?.skipCertVerify).length
@@ -162,6 +242,7 @@ export function simulate(
       n.data.listOrderEdited,
       n.data.emptyGroupList,
       n.data.rules,
+      n.data.preview,
     ])
     const prev = cache.get(n.id)
     if (
@@ -258,13 +339,16 @@ export function simulate(
         const keys = nodeNames(after, [])
         const refs = memberRefs(after, upstreamIds)
         // 导入组只按原配置内的名称解析，避免其他输入的同名节点覆盖引用。
-        const sourcesByConfig = new Map<Map<string, Definition>, Map<string, number>>()
+        const sourcesByConfig = new Map<Map<string, Definition>, { indexes: Map<string, number>; removed?: Set<string> }>()
         after.forEach((row, i) => {
           const defs = definitions.get(row)
           if (!defs?.size) return
-          const indexes = sourcesByConfig.get(defs) ?? new Map<string, number>()
-          indexes.set(row.name, i)
-          sourcesByConfig.set(defs, indexes)
+          const config = sourcesByConfig.get(defs) ?? {
+            indexes: new Map<string, number>(),
+            removed: sources.get(upstreamIds[i])?.removedNames,
+          }
+          config.indexes.set(originalNames.get(row) ?? row.name, i)
+          sourcesByConfig.set(defs, config)
         })
         for (const [i, item] of groupItems(n.data).entries()) {
           const settings = item.group
@@ -275,7 +359,10 @@ export function simulate(
               issue = '缺少原配置中的代理组，请重新导入来源或更换成员来源'
               break
             }
-            group = fromDefinition(group, config.get(settings.origin!)!, sourcesByConfig.get(config)!, groups)
+            const def = config.get(settings.origin!)!
+            const { indexes, removed } = sourcesByConfig.get(config)!
+            const refs = removed?.size ? def.refs.filter((ref) => !removed.has(ref)) : def.refs
+            group = fromDefinition(group, { ...def, refs }, indexes, groups)
           }
           if (settings.picks) group = pickMembers(group, keys, refs, settings.picks)
           if (settings.scope === '节点输入' && settings.inputIds) {
@@ -286,8 +373,23 @@ export function simulate(
           groups.push(group)
         }
       }
-      issue ||= groupIssue(groups, after.length, kind === 'output' && option === formats[1])
     }
+    let sourceIds = kind === 'input' ? after.map(() => n.id) : order.map((i) => upstreamIds[i])
+    if (!issue && n.data.preview?.length) {
+      const layout = new Map(n.data.preview.map((item) => [item.group, item]))
+      const keys = previewKeys(after, sourceIds)
+      groups = groups.map((g) => layout.has(g.name) ? arrangeMembers(g, layout.get(g.name)!, keys) : g)
+      const rowOrder = layout.get('')?.order
+      if (rowOrder) {
+        const sequence = ranked(after.map((_, i) => i), rowOrder, (i) => keys[i])
+        const positions: number[] = []
+        sequence.forEach((i, pos) => { positions[i] = pos })
+        groups = inheritGroups([{ after, groups }], positions)
+        after = sequence.map((i) => after[i])
+        sourceIds = sequence.map((i) => sourceIds[i])
+      }
+    }
+    if (!issue) issue = groupIssue(groups, after.length, kind === 'output' && option === formats[1])
     // 同一上游分叉再合流时，按对象身份保留其规则一次。
     const rules = [...new Set(parents.flatMap((p) => p.rules))]
     const providers: RuleProviders = Object.create(null)
@@ -334,7 +436,7 @@ export function simulate(
       rules,
       before,
       after,
-      sourceIds: kind === 'input' ? after.map(() => n.id) : order.map((i) => upstreamIds[i]),
+      sourceIds,
       groups: issue ? [] : groups,
       issue,
       sample,

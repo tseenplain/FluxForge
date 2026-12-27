@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import { groupItems } from './groupLayout'
+import { checkDialers } from './simulate'
+import { nodeNames, type PreviewLayout } from './groups'
 import { create } from 'zustand'
 import {
   current,
@@ -12,13 +14,13 @@ import {
   saveWorkspace,
 } from './editor'
 import { identify, nodeSource, type Plan } from './workflowImport'
-import { Invalid, limit, subscriptionAddress } from './codec'
-import { simulate, exportFile, type Results, type Source, type Sources, type Cache } from './simulate'
+import { Invalid, limit, parseSource, subscriptionAddress, type RowEdit } from './codec'
+import { simulate, exportFile, modifyRow, hasDialerReference, changeRows, restoreRows, project, copyRows, type RowChanges, type Row, type Results, type Source, type Sources, type Cache } from './simulate'
 
-const cache: Cache = new Map()
-// Source text never enters the persistent canvas draft; the current tab
+let cache: Cache = new Map()
+// Source text and edits never enter the persistent canvas draft; the current tab
 // can restore them on refresh without fetching subscriptions again.
-type Loaded = { text: string; workflow: boolean }
+type Loaded = { text: string; workflow: boolean; edits: [number, RowEdit][] } & Partial<RowChanges>
 const loadedText = new WeakMap<Source, Loaded>()
 const sessionKey = 'fluxforge.session.inputs.v1'
 let sourceTimer: number | undefined
@@ -65,7 +67,7 @@ export function importWorkflow(plan: Plan, text: string) {
   if (plan.skipped || get().running || [...get().sources.values()].some((s) => s.busy)) return false
   const id = newWorkspaceId()
   if (plan.source) {
-    loadedText.set(plan.source, { text, workflow: true })
+    loadedText.set(plan.source, { text, workflow: true, edits: [] })
     inactive.set(id, new Map([['input', plan.source]]))
   }
   openWorkspace(id, plan.draft)
@@ -117,11 +119,11 @@ function parsedSource(mode: string, raw: string, text: string, workflow = false)
   if (workflow) {
     const plan = identify(text, mode, raw)
     if (!plan.source || plan.skipped) throw new Invalid(plan.skipped || '请导入节点配置')
-    loadedText.set(plan.source, { text, workflow: true })
+    loadedText.set(plan.source, { text, workflow: true, edits: [] })
     return plan.source
   }
   const source = nodeSource(text, mode, raw)
-  loadedText.set(source, { text, workflow: false })
+  loadedText.set(source, { text, workflow: false, edits: [] })
   return source
 }
 
@@ -138,6 +140,9 @@ function persistSources() {
         text: loaded?.text === source.raw ? undefined : loaded?.text,
         parsed: !!source.rows && !!loaded,
         workflow: loaded?.workflow,
+        edits: loaded?.edits,
+        kept: loaded?.kept,
+        added: loaded?.added,
         error: source.error,
       }
     }).filter((entry) => entry.raw || entry.parsed),
@@ -185,16 +190,21 @@ try {
     const entries = (!saved && Date.now() - restored.time >= 60000) ? [] : restored.entries
     const sources: Sources = new Map()
     if (Array.isArray(entries)) {
-      for (const { workspace = current().workspace, id, mode, raw, text, parsed, workflow, error } of entries) {
+      for (const { workspace = current().workspace, id, mode, raw, text, parsed, workflow, edits, kept, added, error } of entries) {
         const active = workspace === current().workspace
         const draft = active ? current() : projectDraft(workspace)
         if (typeof raw !== 'string' || !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)) continue
         const target = active ? sources : (inactive.get(workspace) ?? new Map())
         if (!active) inactive.set(workspace, target)
         try {
-          const source: Source = parsed
+          let source: Source = parsed
             ? parsedSource(mode, raw, text ?? raw, workflow ?? draft.nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)))
             : { mode, raw, error }
+          if (source.rows && Array.isArray(edits)) {
+            const metadata = { ...loadedText.get(source)!, edits, kept, added }
+            source = restoreRows(source, metadata)
+            loadedText.set(source, metadata)
+          }
           target.set(id, source)
         } catch (e) {
           target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
@@ -212,6 +222,134 @@ try {
   current().show('浏览器临时数据源恢复失败，请重新导入')
 }
 
+// 先在独立结果上检查所有分支，再一次替换各路来源，避免跨输入批量删除只完成一部分。
+export function manageRows(
+  action: { remove: Set<Row> } | { id: string; text: string } | null,
+  layout?: { target: string; preview: PreviewLayout[] },
+): string {
+  const state = get()
+  if (state.running || [...state.sources.values()].some((s) => s.busy)) return '请等待当前运行或导入完成'
+  const graph = current()
+  const sources = new Map(state.sources)
+  let convert = ''
+  let count = 0
+  try {
+    if (action && 'remove' in action) {
+      for (const [id, source] of state.sources) {
+        if (!source.rows?.some((r) => action.remove.has(r))) continue
+        const loaded = loadedText.get(source)
+        if (!loaded) return '来源未就绪，请重新导入'
+        const { next, metadata } = changeRows(source, loaded, action.remove)
+        count += source.rows.length - next.rows!.length
+        loadedText.set(next, { ...loaded, ...metadata })
+        sources.set(id, next)
+      }
+      if (!count || count !== action.remove.size) return '预览已变化，请重新选择节点'
+    } else if (action) {
+      const { id, text } = action
+      const input = graph.nodes.find((n) => n.id === id && n.data.kind === 'input')
+      if (!input) return '请选择节点输入'
+      const rows = parseSource(text).map(project)
+      count = rows.length
+      const source = sources.get(id)
+      if (source?.rows) {
+        const loaded = loadedText.get(source)
+        if (!loaded) return '来源未就绪，请重新导入'
+        const { next, metadata } = changeRows(source, loaded, new Set(), rows)
+        loadedText.set(next, { ...loaded, ...metadata })
+        sources.set(id, next)
+      } else {
+        if (source?.raw.trim()) return '请先导入或清空该输入中待处理的内容'
+        if (input.data.option !== '节点文本') convert = id
+        const raw = copyRows(rows)
+        sources.set(id, parsedSource('节点文本', raw, raw))
+      }
+    }
+    const nodes = graph.nodes.map((n) => {
+      if (n.id === layout?.target) return { ...n, data: { ...n.data, preview: layout.preview } }
+      if (n.id === convert) return { ...n, data: { ...n.data, option: '节点文本' } }
+      return n
+    })
+    const nextCache = new Map(cache)
+    const results = simulate({ nodes, edges: graph.edges }, sources, nextCache)
+    for (const [id, result] of results) {
+      const previous = state.results.get(id)
+      if (!previous || previous === result || previous.issue) continue
+      if (result.issue && result.issue !== '结果为空，已停止导出' &&
+          !(convert && previous.sample && ['请勿混合示例与真实来源', '上游未就绪'].includes(result.issue)))
+        return result.issue
+      // 同名节点重新编号后，旧规则可能仍合法却指向另一条连接。
+      if (result.rules.length && !previous.sample && !result.issue) {
+        const targets = new Set(result.rules.map((r) => r.target))
+        const names = nodeNames(previous.after, previous.groups, true)
+        const updated = new Map(nodeNames(result.after, result.groups, true).map((name, i) => [name, result.after[i]]))
+        if (names.some((name, i) => targets.has(name) && updated.get(name) !== previous.after[i]))
+          return '操作会改变规则指向的节点，请先调整规则目标'
+      }
+    }
+    if (convert) graph.edit(convert, { option: '节点文本' })
+    if (layout) graph.edit(layout.target, { preview: layout.preview })
+    cache = nextCache
+    set({ sources, results })
+    current().show(action ? ('remove' in action ? '已删除 ' : '已添加 ') + count + ' 个源节点 · 已按工作流重算' : '已更新预览和导出配置')
+    return ''
+  } catch (e) {
+    return e instanceof Invalid ? e.message : '节点操作失败，请检查内容和来源'
+  }
+}
+
+export function editPreviewRow(row: Row, patch: RowEdit): string {
+  const state = get()
+  if (state.running || [...state.sources.values()].some((s) => s.busy)) return '请等待当前运行或导入完成'
+  const owner = [...state.sources].find(([, source]) => source.rows?.includes(row))
+  if (!owner) return '示例数据或旧预览不可编辑，请重新选择实际节点'
+  const [id, source] = owner
+  const index = source.rows!.indexOf(row)
+  const metadata = loadedText.get(source)
+  if (!metadata) return '来源未就绪，请重新导入'
+  try {
+    const replacement = modifyRow(row, patch)
+    if (replacement.name !== row.name) {
+      // Keep explicit references valid; do not silently change another node's selected members.
+      const matchesName = (value: string) => value === row.name || value.startsWith(row.name + ' (')
+      const hasPicked = current().nodes.some((n) => groupItems(n.data).some((g) =>
+        g.group.picks?.some((p) => typeof p === 'string' ? matchesName(p) : p[0] === id && matchesName(p[1])),
+      ))
+      const referenced = current().nodes.some((n) => n.data.rules?.some((rule) => matchesName(rule.target))) ||
+        hasDialerReference([...state.sources.values()].flatMap((s) => s.rows ?? []), row.name)
+      if (hasPicked || referenced) return '该名称已被手选成员、规则或中转引用，请先调整引用；仍可修改服务器和端口'
+    }
+    const rows = [...source.rows!]
+    rows[index] = replacement
+    const next = { ...source, rows }
+    const edits = metadata.edits.filter(([i]) => i !== index)
+    // 保存空字符串以区分主动清除中转和旧编辑记录中未修改的字段。
+    edits.push([index, { name: replacement.name, server: replacement.server, port: replacement.port, dialer: replacement.dialer ?? '' }])
+    if (replacement.dialer !== row.dialer) {
+      const trial = simulate(current(), new Map(state.sources).set(id, next))
+      let checked = false
+      for (const n of current().nodes) {
+        if (n.data.kind !== 'output' || !state.results.get(n.id)?.after.includes(row)) continue
+        const result = trial.get(n.id)!
+        if (result.issue) return result.issue
+        checked ||= result.after.includes(replacement)
+      }
+      if (!checked && replacement.dialer) {
+        const relevant = [...trial.values()].filter((r) => r.after.includes(replacement))
+        const context = relevant.find((r) => r.groups.some((g) => (g.origin ?? g.name) === replacement.dialer))
+          ?? relevant.find((r) => r.after.some((other) => other.name === replacement.dialer))
+          ?? trial.get(id)!
+        checkDialers(context)
+      }
+    }
+    loadedText.set(next, { ...metadata, edits })
+    put(id, next)
+    current().show('已更新预览节点及导出配置')
+    return ''
+  } catch (e) {
+    return e instanceof Error ? e.message : '无法编辑该节点'
+  }
+}
 export async function readInput(mode: string, raw: string, file?: File, signal?: AbortSignal) {
   let text = raw
   if (file) {
@@ -299,6 +437,9 @@ export async function run() {
     set({ running: false })
   }
 }
+export function outputName(format: string) {
+  return format === 'Sing-box' ? 'fluxforge-sing-box.json' : 'fluxforge-mihomo.yaml'
+}
 export function download(id: string) {
   const node = current().nodes.find((n) => n.id === id && n.data.kind === 'output')
   const result = get().results.get(id)
@@ -309,7 +450,7 @@ export function download(id: string) {
   const url = URL.createObjectURL(new Blob([file], { type: sing ? 'application/json' : 'application/yaml' }))
   const a = document.createElement('a')
   a.href = url
-  a.download = sing ? 'fluxforge-sing-box.json' : 'fluxforge-mihomo.yaml'
+  a.download = outputName(node.data.option)
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
   current().show('已生成 ' + result.after.length + ' 条配置，请妥善保管文件')

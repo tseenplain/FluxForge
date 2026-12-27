@@ -1,5 +1,6 @@
 import { groupItems, groupPatch, listOffset, validItem, itemData, type GroupItem } from './groupLayout.ts'
 import type { Edge, Node, Viewport, XYPosition } from '@xyflow/react'
+import { validLayout, type PreviewLayout } from './groups.ts'
 import { defaults, protocols, strategies, validSettings, type Settings } from './groups.ts'
 import { validRules, type Rule } from './rules.ts'
 
@@ -40,6 +41,7 @@ export const catalog = {
 }
 export type Kind = keyof typeof catalog
 export type Data = {
+  preview?: PreviewLayout[]
   kind: Kind
   name: string
   option: string
@@ -128,7 +130,7 @@ export function initial(): Draft {
 export function clean(graph: Graph): Graph {
   return {
     nodes: graph.nodes.map(
-      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules } }) => ({
+      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules, preview } }) => ({
         id,
         type: 'step',
         position: { x: position.x, y: position.y },
@@ -137,6 +139,7 @@ export function clean(graph: Graph): Graph {
           name,
           option,
           collapsed: !!collapsed,
+          ...(preview?.length ? { preview } : {}),
           ...(kind === 'rule'
             ? {
                 rules: (rules ?? []).map(({ type, value, target, disabled, noResolve }) => ({
@@ -215,6 +218,7 @@ export function restore(raw: string): Draft {
     const { kind, option, name } = node.data
     if (
       !Object.hasOwn(catalog, kind) ||
+      (node.data.preview !== undefined && !validLayout(node.data.preview)) ||
       !catalog[kind].options.includes(option) ||
       (kind === 'rule' && !validRules(node.data.rules)) ||
       (kind === 'group' && !validSettings(node.data.group!)) ||

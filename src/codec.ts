@@ -101,6 +101,18 @@ export function subscriptionAddress(raw: string): string {
   fail('请输入有效的 HTTP 或 HTTPS 订阅地址，或其 Base64 编码')
 }
 
+export type RowEdit = { name: string; server: string; port: number; dialer?: string }
+export function editProfile(p: Profile, patch: RowEdit): Profile {
+  const name = patch.name.trim()
+  if (!name || name.length > 128 || /[\x00-\x1f]/.test(name)) fail('请输入有效节点名称（1 至 128 字符）')
+  if (p.type === 'direct') return { ...p, name }
+  const next = { ...p, name, server: patch.server.trim(), port: patch.port }
+  if (patch.dialer !== undefined) {
+    if (patch.dialer) next.dialer = patch.dialer
+    else delete next.dialer
+  }
+  return validated(next)
+}
 function validated(r: Profile): Profile {
   if (!protocols.includes(r.type)) fail('暂不支持此协议')
   if (!Number.isInteger(r.port) || r.port < 1 || r.port > 65535) fail('端口须为 1–65535')
@@ -669,6 +681,11 @@ export function resolveDialers(profiles: Profile[], groups: Group[], names = nod
   return resolved
 }
 
+// 剪贴板只携带选中的节点，保留中转名称，目标可以位于同一工程的其他输入中。
+export function clipboardItems(profiles: Profile[]) {
+  return encodeItems(profiles, formats[0], profiles.map((p) => p.name), profiles.map((p) => p.dialer))
+}
+
 export function serialize(
   profiles: Profile[],
   format: string,
@@ -687,7 +704,41 @@ export function serialize(
   if (routingError) fail(routingError)
   const usedSets = new Set(active.flatMap(referencedSets))
   const dialers = resolveDialers(profiles, groups, names)
-  const items = profiles.map((p, index) => {
+  const items = encodeItems(profiles, format, names, dialers)
+  const encoded = encodeGroups(groups, names, sing)
+  return sing
+    ? JSON.stringify(
+        {
+          outbounds: [
+            ...items,
+            ...(groups.some((g) => g.children.includes('DIRECT')) ||
+            dialers.includes('DIRECT') ||
+            active.some((r) => r.target === 'DIRECT')
+              ? [{ type: 'direct', tag: 'DIRECT' }]
+              : []),
+            ...encoded,
+          ],
+          ...(active.length ? { route: singRoute(active) } : {}),
+        },
+        null,
+        2,
+      )
+    : stringify(
+        {
+          proxies: items,
+          ...(groups.length ? { 'proxy-groups': encoded } : {}),
+          ...(usedSets.size
+            ? { 'rule-providers': Object.fromEntries([...usedSets].map((name) => [name, providers[name]])) }
+            : {}),
+          ...(active.length ? { rules: active.map(ruleLine) } : {}),
+        },
+        { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' },
+      )
+}
+
+function encodeItems(profiles: Profile[], format: string, names: string[], dialers: (string | undefined)[]) {
+  const sing = format === formats[1]
+  return profiles.map((p, index) => {
     const issue = exportIssue(p, format)
     if (issue) fail(issue)
     const name = names[index]
@@ -756,33 +807,4 @@ export function serialize(
     }
     return d
   })
-  const encoded = encodeGroups(groups, names, sing)
-  return sing
-    ? JSON.stringify(
-        {
-          outbounds: [
-            ...items,
-            ...(groups.some((g) => g.children.includes('DIRECT')) ||
-            dialers.includes('DIRECT') ||
-            active.some((r) => r.target === 'DIRECT')
-              ? [{ type: 'direct', tag: 'DIRECT' }]
-              : []),
-            ...encoded,
-          ],
-          ...(active.length ? { route: singRoute(active) } : {}),
-        },
-        null,
-        2,
-      )
-    : stringify(
-        {
-          proxies: items,
-          ...(groups.length ? { 'proxy-groups': encoded } : {}),
-          ...(usedSets.size
-            ? { 'rule-providers': Object.fromEntries([...usedSets].map((name) => [name, providers[name]])) }
-            : {}),
-          ...(active.length ? { rules: active.map(ruleLine) } : {}),
-        },
-        { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' },
-      )
 }

@@ -240,6 +240,18 @@
   justify-content: flex-end;
   margin-top: 20px;
 }
+.previewEditor {
+  width: min(460px, calc(100vw - 24px));
+}
+.previewEditor label {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.previewEditor label input {
+  width: 100%;
+}
 .workflowImport [role='alert'] {
   color: #df5947;
   margin: 12px 0;

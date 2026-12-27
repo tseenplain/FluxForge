@@ -13,6 +13,29 @@ export const protocols = [
   '直连',
 ]
 export type MemberRef = [sourceId: string, name: string]
+// 空组名表示节点表顺序，组内策略按名称标识，普通节点按来源区分。
+export type PreviewLayout = { group: string; order?: string[]; removed?: string[]; added?: string[] }
+export function validLayout(value: PreviewLayout[]) {
+  return Array.isArray(value) && value.every((item) => item && typeof item.group === 'string' &&
+    [item.order, item.removed, item.added].every((list) =>
+      list === undefined || (Array.isArray(list) && list.every((key) => typeof key === 'string'))))
+}
+export function previewKeys(rows: { name: string }[], ids: string[]) {
+  return memberRefs(rows, ids).map((ref) => JSON.stringify(ref))
+}
+export function ranked<T>(values: T[], order: string[] | undefined, key: (item: T) => string) {
+  if (!order?.length) return values
+  const rank = new Map(order.map((name, i) => [name, i]))
+  return [...values].sort((a, b) => (rank.get(key(a)) ?? order.length) - (rank.get(key(b)) ?? order.length))
+}
+export function arrangeMembers(g: Group, layout: PreviewLayout, keys: string[]): Group {
+  const items = new Set(g.sequence ?? [...g.children, ...g.members])
+  for (const name of layout.added ?? []) items.add(name)
+  for (const name of layout.removed ?? []) items.delete(name)
+  const sequence = ranked([...items], layout.order, (item) => typeof item === 'number' ? keys[item] : '@' + item)
+  return { ...g, sequence, members: sequence.filter((v): v is number => typeof v === 'number'),
+    children: sequence.filter((v): v is string => typeof v === 'string') }
+}
 export type Settings = {
   scope: (typeof scopes)[number] | '来源成员'
   origin?: string

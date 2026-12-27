@@ -1,3 +1,207 @@
+.relayTag,
+.proxyDetails .relayTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #087f96;
+  font-size: 12px;
+  min-width: 0;
+}
+[data-theme='dark'] .relayTag,
+[data-theme='dark'] .proxyDetails .relayTag {
+  color: #6ad3d8;
+}
+.relayTag svg.lucide,
+.proxyView .relayTag svg.lucide {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.relayTag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rowName .relayTag {
+  max-width: 180px;
+}
+.filePreview {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.results:has(.filePreview) {
+  flex: 1;
+}
+.fileTools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 22px;
+  flex-wrap: wrap;
+  background: var(--soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.fileTools select,
+.previewEditor select {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.fileTools span {
+  color: var(--sub);
+}
+.fileTools button {
+  margin-left: auto;
+  color: var(--focus);
+  gap: 5px;
+  padding: 5px;
+}
+.filePreview pre {
+  overflow: auto;
+  line-height: 1.65;
+  color: var(--text);
+  tab-size: 2;
+  user-select: text;
+  font-family: Consolas, monospace;
+}
+@media (max-width: 1160px) {
+  .preview .tabs button:not(.icon) { margin-right: 6px; }
+  .preview .tabs { overflow-x: auto; }
+}
+@media (max-width: 720px) {
+  .preview .tabs button:not(.icon) { margin: 0 1px; }
+  .preview .tabs .example { display: none; }
+  .fileTools { padding: 4px 10px; gap: 5px; }
+  .fileTools span { order: 1; width: 100%; }
+  .filePreview pre { padding: 10px; }
+}
+.preview svg.rowGrip {
+  width: 14px;
+  height: 16px;
+  color: var(--muted);
+  vertical-align: middle;
+  flex: none;
+  margin-right: 5px;
+}
+.proxyTile .rowGrip {
+  margin-left: 4px;
+}
+.proxyTile .rowGrip + .rowCheck {
+  margin-left: 0;
+}
+.proxyTile .proxyBody {
+  padding-inline: 7px;
+  gap: 6px;
+}
+.preview [draggable='true'] {
+  cursor: grab;
+}
+.preview .dropRow,
+.preview tr.dropRow td {
+  background: var(--light);
+  box-shadow: inset 0 -3px var(--orange);
+}
+.nodeTools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  padding: 5px 22px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--sub);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.nodeTools label,
+.nodeTools button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  cursor: pointer;
+}
+.nodeTools button {
+  padding: 6px 9px;
+}
+.nodeTools button:disabled {
+  cursor: default;
+}
+.nodeTools button.addNode {
+  background: var(--light);
+  color: var(--focus);
+}
+.nodeTools svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.nodeTools input,
+.preview .rowCheck {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  cursor: pointer;
+  accent-color: var(--orange);
+  vertical-align: middle;
+}
+.proxyTile .rowCheck {
+  margin-left: 11px;
+}
+.preview td .rowCheck {
+  margin-right: 10px;
+}
+.proxyTile:has(.rowCheck:checked),
+.preview tr:has(.rowCheck:checked) {
+  background: var(--light);
+}
+.nodeFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
+}
+.nodeFields label {
+  min-width: 0;
+}
+.nodeDialog select {
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px;
+  margin-top: 7px;
+}
+.nodeDialog ul {
+  max-height: 35vh;
+  padding: 12px 12px 12px 28px;
+  line-height: 1.8;
+  background: var(--soft);
+  border-radius: 9px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .nodeTools .sampleHint {
+    max-width: 44vw;
+    white-space: normal;
+  }
+  .nodeTools {
+    padding: 5px 8px;
+    gap: 5px;
+  }
+  .nodeTools button {
+    padding: 6px 4px;
+  }
+  .nodeTools button svg.lucide {
+    display: none;
+  }
+}
 .viewSwitch {
   display: flex;
   flex: none;

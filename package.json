@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs",
-    "test:ui": "node tests/editor.mjs"
+    "test:ui": "node tests/editor.mjs",
+    "test:ui:tools": "node tests/project-tools.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.10.0",

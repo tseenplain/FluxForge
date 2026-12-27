@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { subscriptionAddress } from '../src/codec.ts'
-import { simulate } from '../src/simulate.ts'
+import { subscriptionAddress, parseSource } from '../src/codec.ts'
+import { canEditRow, exportFile, modifyRow, project, simulate } from '../src/simulate.ts'
 import { clean, connectionError, continueList, continuation, groupNext, groupPrevious, groupOffset, restore, initial } from '../src/model.ts'
 import { groupItems, stepName } from '../src/groupLayout.ts'
 
@@ -13,6 +13,25 @@ test('HTTP(S) 订阅地址接受标准 Base64、Base64URL，拒绝其他内容',
   for (const invalid of ['not a url', Buffer.from('ftp://example.com/a').toString('base64'), 'https://user@example.com/', 'https://example.com:99999']) {
     assert.throws(() => subscriptionAddress(invalid), /订阅地址/)
   }
+})
+
+test('真实预览编辑更新最终导出且保留私密参数', () => {
+  const row = project(parseSource('trojan://synthetic-password@old.example.com:443#Old')[0])
+  assert.equal(canEditRow(row), true)
+  const changed = modifyRow(row, { name: '新名称', server: 'new.example.com', port: 8443 })
+  assert.equal(changed.name, '新名称')
+  assert.equal(changed.server, 'new.example.com')
+  assert.equal(changed.port, 8443)
+  assert.doesNotMatch(JSON.stringify(changed), /synthetic-password/)
+  const graph = initial()
+  graph.nodes[0].data.option = '节点文本'
+  const source = new Map([['input', { mode: '节点文本', raw: '', rows: [changed] }]])
+  const result = simulate(graph, source).get('output')
+  const output = exportFile(result, 'Clash / Mihomo')
+  assert.match(output, /new\.example\.com/)
+  assert.match(output, /8443/)
+  assert.match(output, /synthetic-password/)
+  assert.throws(() => modifyRow(row, { name: 'Test', server: 'bad://host', port: 70000 }))
 })
 
 test('代理组列表自动承接、新列表连续编号、排序撤销恢复以及保存回读', async () => {

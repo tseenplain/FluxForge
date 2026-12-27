@@ -1,7 +1,7 @@
 import { groupItems, rowId } from './groupLayout.ts'
 import { groupIssue, inheritGroups, makeGroup, type Group, type Strategy } from './groups.ts'
 import { exportIssue, formats, Invalid, resolveDialers, serialize, type Profile } from './codec.ts'
-import type { Graph, Step } from './model.ts'
+import { continuation, type Graph, type Step } from './model.ts'
 import { formatRuleIssue, ruleIssue, type Rule, type RuleProviders } from './rules.ts'
 import { fromDefinition, memberRefs, nodeNames, pickMembers, type Definition } from './groups.ts'
 
@@ -145,7 +145,10 @@ export function simulate(
   function evaluate(n: Step): Result {
     const done = memo.get(n.id)
     if (done) return done
-    const parents = edges.filter((e) => e.target === n.id).map((e) => evaluate(index.get(e.source)!))
+    const incoming = edges.filter((e) => e.target === n.id)
+    // The upper list's groups precede any other data inputs in the lower list.
+    if (n.data.kind === 'group') incoming.sort((a, b) => Number(continuation(b)) - Number(continuation(a)))
+    const parents = incoming.map((e) => evaluate(index.get(e.source)!))
     const start = performance.now()
     const { kind, option } = n.data
     const input = sources.get(n.id)
@@ -156,6 +159,8 @@ export function simulate(
       kind === 'group' && n.data.name,
       n.data.group,
       n.data.moreGroups,
+      n.data.listOrderEdited,
+      n.data.emptyGroupList,
       n.data.rules,
     ])
     const prev = cache.get(n.id)
@@ -277,6 +282,7 @@ export function simulate(
             const selected = new Set(settings.inputIds)
             group.members = group.members.filter((index) => selected.has(upstreamIds[index]))
           }
+          if (n.data.listOrderEdited) group.orderEdited = true
           groups.push(group)
         }
       }

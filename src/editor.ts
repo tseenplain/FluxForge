@@ -1,13 +1,33 @@
 import { create } from 'zustand'
 import { applyNodeChanges, applyEdgeChanges } from '@xyflow/react'
 import type { NodeChange, EdgeChange, XYPosition, Viewport } from '@xyflow/react'
-import { clean, connectionError, initial, link, restore, step, storageKey, width, gap } from './model.ts'
+import { clean, connectionError, continuation, continueList, groupOffset, initial, link, nextListName, restore, step, storageKey, width, gap } from './model.ts'
 import type { Data, Draft, Graph, Kind, Step } from './model.ts'
-import { groupItems, groupPatch, listOffset, type GroupFocus } from './groupLayout.ts'
+import { groupItems, groupPatch, listOffset, stepName, type GroupFocus } from './groupLayout.ts'
 
 const prefix = storageKey + '.workflow.'
 const activeKey = 'ff-current-workflow'
 const projects = new Map<string, Draft>()
+function labelLists(draft: Draft): Draft {
+  const occupied = new Set(draft.nodes.flatMap((n) => n.data.kind === 'group' && n.data.listName ? [n.data.listName] : []))
+  let changed = false
+  const assigned = new Set<string>()
+  const nodes = draft.nodes.map((n) => {
+    if (n.data.kind !== 'group') return n
+    if (n.data.listName && !assigned.has(n.data.listName)) {
+      assigned.add(n.data.listName)
+      return n
+    }
+    let index = 1
+    let name = '代理组列表'
+    while (occupied.has(name) || assigned.has(name)) name = '代理组列表' + ++index
+    occupied.add(name)
+    assigned.add(name)
+    changed = true
+    return { ...n, data: { ...n.data, listName: name } }
+  })
+  return changed ? { ...draft, nodes } : draft
+}
 export const projectDraft = (id: string) => projects.get(id)
 let selected = storageKey
 function loadProjects() {
@@ -15,7 +35,7 @@ function loadProjects() {
     for (const key of Object.keys(localStorage)) {
       if (key !== storageKey && !key.startsWith(prefix)) continue
       try {
-        projects.set(key, restore(localStorage.getItem(key)!))
+        projects.set(key, labelLists(restore(localStorage.getItem(key)!)))
       } catch {
         continue
       }
@@ -56,9 +76,11 @@ type Editor = Graph & {
   checkpoint: () => void
   history: (direction: 'undo' | 'redo') => void
   edit: (id: string, data: Partial<Data>, connectFrom?: string) => void
-  connect: (source: string, target: string) => void
+  connect: (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null) => void
   groupFocus?: GroupFocus
   appendGroup: (id: string) => void
+  appendGroupList: (id: string) => void
+  moveGroup: (id: string, from: number, to: number, target?: string) => void
   add: (kind: Kind, position?: XYPosition) => void
   copy: () => void
   paste: () => void
@@ -119,12 +141,18 @@ export const useEditor = create<Editor>((set, get) => ({
       }),
     }))
   },
-  connect: (source, target) => {
+  connect: (source, target, sourceHandle, targetHandle) => {
     const s = get(),
-      error = connectionError(s, source, target)
+      error = connectionError(s, source, target, sourceHandle, targetHandle)
     if (error) return s.show(error)
     s.checkpoint()
-    set({ edges: [...s.edges, link(source, target)] })
+    const edge = link(source, target, sourceHandle, targetHandle)
+    const nodes = continuation(edge)
+      ? s.nodes.map((n) => [source, target].includes(n.id) && !n.data.listName
+        ? { ...n, data: { ...n.data, listName: stepName(n.data) } }
+        : n)
+      : s.nodes
+    set({ nodes, edges: [...s.edges, edge] })
   },
   appendGroup: (id) => {
     const s = get()
@@ -132,11 +160,94 @@ export const useEditor = create<Editor>((set, get) => ({
     if (node?.data.kind !== 'group') return
     const items = groupItems(node.data)
     const used = new Set(s.nodes.flatMap((n) => groupItems(n.data).map((g) => g.name)))
-    let index = items.length + 1
+    let index = groupOffset(s, id) + items.length + 1
     while (used.has('代理组 ' + index)) index++
     const item = step('group', id, node.position).data
-    s.edit(id, groupPatch([...items, { name: '代理组 ' + index, option: item.option, group: item.group! }]))
+    s.edit(id, {
+      ...groupPatch([...items, { name: '代理组 ' + index, option: item.option, group: item.group! }]),
+      ...(node.data.emptyGroupList ? { emptyGroupList: false } : {}),
+    })
     focusGroup(id, items.length)
+  },
+  appendGroupList: (id) => {
+    const s = get()
+    const node = s.nodes.find((n) => n.id === id)
+    if (!node || node.data.kind !== 'group') return
+    const newId = genId()
+    const added = step('group', newId, { x: node.position.x, y: node.position.y + 370 })
+    const names = new Set(s.nodes.flatMap((n) => groupItems(n.data).map((g) => g.name)))
+    let number = groupOffset(s, id) + groupItems(node.data).length + 1
+    while (names.has('代理组 ' + number)) number++
+    added.data.name = '代理组 ' + number
+    added.data.listName = nextListName(s.nodes)
+    const descendants = new Set<string>()
+    let tail = id
+    for (;;) {
+      const edge = s.edges.find((e) => e.source === tail && continuation(e))
+      if (!edge || descendants.has(edge.target)) break
+      descendants.add(edge.target)
+      tail = edge.target
+    }
+    const stationary = s.nodes.filter((n) => !descendants.has(n.id))
+    while (stationary.some((n) => Math.abs(n.position.x - added.position.x) < width && Math.abs(n.position.y - added.position.y) < 310))
+      added.position.y += 370
+    const next = s.nodes.find((n) => n.id === s.edges.find((e) => e.source === id && continuation(e))?.target)
+    const shift = next ? Math.max(370, added.position.y + 370 - next.position.y) : 0
+    const nodes = s.nodes.map((n) => ({
+      ...unselect(n),
+      ...(n.id === id ? { data: { ...n.data, listName: stepName(n.data) } } : {}),
+      ...(descendants.has(n.id) ? { position: { ...n.position, y: n.position.y + shift } } : {}),
+    }))
+    // Route existing downstream processing through the new list, retaining their order.
+    const edges = s.edges.map((e) => e.source === id
+      ? link(newId, e.target, e.sourceHandle, e.targetHandle)
+      : unselect(e))
+    edges.push(continueList(id, newId))
+    s.checkpoint()
+    set({
+      nodes: [...nodes, { ...added, selected: true }],
+      edges,
+      inspect: newId,
+      groupFocus: { id: newId, index: 0 },
+      library: false,
+      insert: undefined,
+      fit: s.fit + 1,
+    })
+  },
+  moveGroup: (id, from, to, target = id) => {
+    const s = get()
+    const sourceNode = s.nodes.find((n) => n.id === id)
+    const targetNode = s.nodes.find((n) => n.id === target)
+    if (sourceNode?.data.kind !== 'group' || targetNode?.data.kind !== 'group') return
+    const sourceItems = groupItems(sourceNode.data)
+    const same = id === target
+    const targetItems = same ? sourceItems : groupItems(targetNode.data)
+    if (
+      !Number.isInteger(from) || !Number.isInteger(to) ||
+      from < 0 || from >= sourceItems.length || to < 0 || to > targetItems.length
+    ) return
+    const index = same ? Math.min(to, sourceItems.length - 1) : to
+    if (same && index === from) return
+    const moved = sourceItems.splice(from, 1)[0]
+    targetItems.splice(index, 0, moved)
+    const changed = new Map([[id, sourceItems], [target, targetItems]])
+    // A move is one history action, even when two different lists change.
+    s.checkpoint()
+    set({
+      nodes: s.nodes.map((n) => {
+        const items = changed.get(n.id)
+        if (!items) return n
+        const data = {
+          ...n.data,
+          ...groupPatch(items),
+          listOrderEdited: true,
+          ...(items.length && n.data.emptyGroupList ? { emptyGroupList: false } : {}),
+        }
+        const dy = listOffset(groupItems(n.data).length) - listOffset(items.length)
+        return { ...n, data, position: dy ? { ...n.position, y: n.position.y + dy } : n.position }
+      }),
+    })
+    focusGroup(target, index)
   },
   add: (kind, position) => {
     const s = get()
@@ -164,6 +275,7 @@ export const useEditor = create<Editor>((set, get) => ({
       if (existing) return s.appendGroup(existing.id)
     }
     if (between && from && to) {
+      if (continuation(between)) return s.show('承接连线请使用添加代理组列表')
       if (kind === 'input' || kind === 'output') return s.show('连线中间只能插入处理单元')
       const left = from.position.x + width + gap
       const shift = Math.max(0, left + width + gap - to.position.x)
@@ -197,6 +309,7 @@ export const useEditor = create<Editor>((set, get) => ({
     const count = nodes.filter((n) => n.data.kind === kind).length
     if (count) added.data.name += ' ' + (count + 1)
     if (kind === 'group') {
+      added.data.listName = nextListName(nodes)
       let suffix = 2
       while (nodes.some((n) => groupItems(n.data).some((g) => g.name === added.data.name)))
         added.data.name = '代理组 ' + suffix++
@@ -238,7 +351,15 @@ export const useEditor = create<Editor>((set, get) => ({
       )
     )
       dy += 210
+    const usedListNames = new Set(s.nodes.filter((n) => n.data.kind === 'group').map((n) => stepName(n.data)))
     const nodes = clean(clip).nodes.map((n) => {
+      if (n.data.kind === 'group') {
+        let i = 1
+        let label = '代理组列表'
+        while (usedListNames.has(label)) label = '代理组列表' + ++i
+        usedListNames.add(label)
+        n.data.listName = label
+      }
       for (const { group } of groupItems(n.data)) {
         if (group.inputIds) group.inputIds = group.inputIds.map((id) => ids.get(id) ?? id)
         if (group.picks)
@@ -253,7 +374,7 @@ export const useEditor = create<Editor>((set, get) => ({
         position: { x: n.position.x, y: n.position.y + dy },
       }
     })
-    const edges = clip.edges.map((e) => link(ids.get(e.source)!, ids.get(e.target)!))
+    const edges = clip.edges.map((e) => link(ids.get(e.source)!, ids.get(e.target)!, e.sourceHandle, e.targetHandle))
     s.checkpoint()
     set({
       nodes: [...s.nodes.map(unselect), ...nodes],
@@ -354,6 +475,7 @@ export function deleteProject(id: string) {
 export function openWorkspace(id: string, draft = projects.get(id)) {
   const s = current()
   if (!draft || s.workspace === id) return
+  draft = labelLists(draft)
   clearTimeout(saveTimer)
   if (projects.has(s.workspace)) {
     persist()
@@ -392,7 +514,7 @@ window.addEventListener('storage', (event) => {
     }
   } else if (key !== current().workspace) {
     try {
-      projects.set(key, restore(event.newValue))
+      projects.set(key, labelLists(restore(event.newValue)))
     } catch {
       return
     }

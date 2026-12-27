@@ -393,7 +393,7 @@ function App() {
             onEdgesChange={s.changeEdges}
             onNodeDragStart={s.checkpoint}
             onSelectionDragStart={s.checkpoint}
-            onConnect={(c) => s.connect(c.source, c.target)}
+            onConnect={(c) => s.connect(c.source, c.target, c.sourceHandle, c.targetHandle)}
             onNodeClick={(e, n) => {
               if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
                 inspectNode(n.id)
@@ -511,7 +511,7 @@ function App() {
               </h3>
               <p>拖动端口连接节点，点击连线中间的加号插入处理单元。右键可断开连线。</p>
               <p>
-                节点左进右出。点击「添加代理组」可连续追加，点列表中的一行编辑名称、策略和成员。选择「仅上游组」可引用排在前面的组。
+                节点左进右出。代理组列表还可上下承接，连接后连续编号。点击「添加代理组列表」自动承接；拖动组行可重排。
               </p>
               <p>V 选择 · H 平移 · 滚轮缩放 · Shift 多选</p>
               <p>在格式输出前添加「规则」，可按域名和 IP 网段分流。在规则预览中输入地址即可模拟匹配。</p>

@@ -3,7 +3,7 @@ import './groupList.css'
 import { RulePanel } from './RuleEditor'
 import { ruleLine } from './rules'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent, ReactNode } from 'react'
+import type { CSSProperties, DragEvent, MouseEvent, ReactNode } from 'react'
 import { Handle, Position, BaseEdge, getBezierPath, EdgeLabelRenderer, useViewport } from '@xyflow/react'
 import type { NodeProps, EdgeProps } from '@xyflow/react'
 import {
@@ -46,7 +46,7 @@ import {
   type Settings,
 } from './groups'
 import { countUnverified, type Results, type Row } from './simulate'
-import { catalog, upstreamInputs, type Kind, type Step } from './model'
+import { catalog, groupNext, groupPrevious, groupOffset, upstreamInputs, connectionError, type Kind, type Step } from './model'
 import { current, update, select, useEditor, dismiss, focusGroup, inspectNode } from './editor'
 
 export const PreviewContext = createContext<{
@@ -119,7 +119,7 @@ export function Card({ data, id }: NodeProps<Step>) {
   const Icon = icons[kind]
   const spec = catalog[kind]
   return (
-    <div className={'card ' + (compact ? 'compact' : '')} style={tint(kind)}>
+    <div className={'card ' + (kind === 'group' ? 'groupCard ' : '') + (compact ? 'compact' : '')} style={tint(kind)}>
       {kind !== 'input' && (
         <Handle
           type="target"
@@ -127,11 +127,12 @@ export function Card({ data, id }: NodeProps<Step>) {
           title={['group', 'dedupe', 'merge'].includes(kind) ? '输入 · 可连接多路' : '输入'}
         />
       )}
+      {kind === 'group' && <Handle id={groupPrevious} className="continuationHandle" type="target" position={Position.Top} title="承接上一个代理组列表" />}
       <div className="cardTitle">
         <span className="tile">
           <Icon size={21} />
         </span>
-        <strong>{stepName(data)}</strong>
+        <strong title={stepName(data)}>{stepName(data)}</strong>
         {kind === 'group' && !compact && <span className="listCount">{items.length}</span>}
         {compact && <small>{kind === 'group' ? items.length + ' 组' : res.after.length + ' 条'}</small>}
         <div className="nodrag actions" onClick={(e) => e.stopPropagation()}>
@@ -202,6 +203,7 @@ export function Card({ data, id }: NodeProps<Step>) {
         </>
       )}
       {kind !== 'output' && <Handle type="source" position={Position.Right} title="输出" />}
+      {kind === 'group' && <Handle id={groupNext} className="continuationHandle" type="source" position={Position.Bottom} title="承接下一个代理组列表" />}
     </div>
   )
 }
@@ -220,7 +222,7 @@ export function Wire(props: EdgeProps) {
         }}
         className={running ? 'flowing' : ''}
       />
-      <EdgeLabelRenderer>
+      {props.sourceHandleId !== groupNext && <EdgeLabelRenderer>
         <button
           className="insert nodrag nopan"
           title="插入单元"
@@ -233,7 +235,7 @@ export function Wire(props: EdgeProps) {
         >
           <Plus size={14} />
         </button>
-      </EdgeLabelRenderer>
+      </EdgeLabelRenderer>}
     </>
   )
 }
@@ -280,9 +282,12 @@ export function Library() {
   )
 }
 
+const groupDragType = 'application/fluxforge-group-row'
 function GroupRows({ id, items, panel = false }: { id: string; items: GroupItem[]; panel?: boolean }) {
   const focus = useEditor((s) => (s.groupFocus?.id === id ? s.groupFocus : undefined))
   const active = focus?.index ?? -1
+  const offset = useEditor((s) => groupOffset(s, id))
+  const [dragOver, setDragOver] = useState(-1)
   const groups = useContext(PreviewContext).results.get(id)?.groups ?? []
   const counts = new Map(groups.map((g) => [g.id, g.members.length + g.children.length]))
   const [query, setQuery] = useState('')
@@ -310,8 +315,35 @@ function GroupRows({ id, items, panel = false }: { id: string; items: GroupItem[
     setQuery('')
     current().appendGroup(id)
   }
+  function allowDrop(e: DragEvent, index: number) {
+    if (!e.dataTransfer.types.includes(groupDragType)) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'move'
+    setDragOver(index)
+  }
+  function drop(e: DragEvent, index: number) {
+    if (!e.dataTransfer.types.includes(groupDragType)) return
+    e.preventDefault()
+    e.stopPropagation()
+    setDragOver(-1)
+    try {
+      const row = JSON.parse(e.dataTransfer.getData(groupDragType))
+      if (row.workspace === current().workspace && typeof row.id === 'string' && Number.isInteger(row.index)) {
+        setQuery('')
+        current().moveGroup(row.id, row.index, index, id)
+      }
+    } catch { /* ignore other drag sources */ }
+  }
   return (
-    <div className={'groupRows nodrag nopan nowheel' + (panel ? ' panelRows' : '')}>
+    <div
+      className={'groupRows nodrag nopan nowheel' + (panel ? ' panelRows' : '') + (dragOver === items.length ? ' dropEnd' : '')}
+      onDragOver={(e) => allowDrop(e, items.length)}
+      onDrop={(e) => drop(e, items.length)}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDragOver(-1)
+      }}
+    >
       {searchable && (
         <input
           aria-label="搜索代理组"
@@ -325,15 +357,32 @@ function GroupRows({ id, items, panel = false }: { id: string; items: GroupItem[
         {rows.map(({ item, i }) => (
           <button
             key={i}
-            className="groupLine"
-            title={item.name + ' · ' + item.option}
+            className={'groupLine' + (dragOver === i ? ' rowDrop' : '')}
+            title={item.name + ' · ' + item.option + ' · 拖动排序或移动到其他代理组列表'}
             aria-pressed={active === i}
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation()
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData(groupDragType, JSON.stringify({ workspace: current().workspace, id, index: i }))
+            }}
+            onDragOver={(e) => allowDrop(e, i)}
+            onDragLeave={() => setDragOver(-1)}
+            onDragEnd={() => setDragOver(-1)}
+            onDrop={(e) => drop(e, i)}
+            onKeyDown={(e) => {
+              if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+                e.preventDefault()
+                e.stopPropagation()
+                current().moveGroup(id, i, i + (e.key === 'ArrowUp' ? -1 : 1))
+              }
+            }}
             onClick={(e) => {
               e.stopPropagation()
               focusGroup(id, i)
             }}
           >
-            <span>{i + 1}</span>
+            <span>{offset + i + 1}</span>
             <strong>{item.name}</strong>
             {counts.has(rowId(id, i)) && (
               <span className="memberCount" title="成员数">
@@ -344,11 +393,20 @@ function GroupRows({ id, items, panel = false }: { id: string; items: GroupItem[
             <ChevronRight />
           </button>
         ))}
-        {!rows.length && <p>没有匹配的代理组</p>}
+        {!rows.length && (items.length
+          ? <p>没有匹配的代理组</p>
+          : <p className="emptyGroupDrop">将其他代理组拖入此处</p>)}
       </div>
       <button className="listAdd" aria-label={panel ? '添加代理组' : '在列表中添加代理组'} onClick={append}>
         <Plus />
         添加代理组
+      </button>
+      <button className="listAppend" aria-label={panel ? '添加代理组列表' : '承接添加代理组列表'} onClick={(e) => {
+        e.stopPropagation()
+        current().appendGroupList(id)
+      }}>
+        <Plus />
+        添加代理组列表
       </button>
     </div>
   )
@@ -358,7 +416,10 @@ function InputConnections({ node }: { node: Step }) {
   const { results } = useContext(PreviewContext)
   const incoming = edges.filter((e) => e.target === node.id)
   const attached = new Set(incoming.map((e) => e.source))
-  const available = nodes.filter((n) => n.data.kind === 'input' && !attached.has(n.id))
+  const available = nodes.filter((n) =>
+    (n.data.kind === 'input' || (node.data.kind === 'group' && n.data.kind === 'group')) &&
+    !attached.has(n.id) && !connectionError({ nodes, edges }, n.id, node.id),
+  )
   return (
     <details className="inputConnections">
       <summary>管理输入 · 已连接 {incoming.length} 路</summary>
@@ -391,14 +452,14 @@ function InputConnections({ node }: { node: Step }) {
       })}
       {available.map((n) => (
         <div key={n.id}>
-          <span title={n.data.name}>{n.data.name}</span>
-          <button aria-label={'连接 ' + n.data.name} onClick={() => connect(n.id, node.id)}>
+          <span title={stepName(n.data)}>{stepName(n.data)}</span>
+          <button aria-label={'连接 ' + stepName(n.data)} onClick={() => connect(n.id, node.id)}>
             <Plus />
             连接
           </button>
         </div>
       ))}
-      {!available.length && <p>可从单元库添加更多节点输入。</p>}
+      {!available.length && <p>可从单元库或代理组列表添加更多输入。</p>}
     </details>
   )
 }
@@ -601,6 +662,8 @@ export function Inspector({ node }: { node: Step }) {
   const { kind } = node.data
   const items = groupItems(node.data)
   const active = useEditor((s) => Math.min(s.groupFocus?.index ?? 0, items.length - 1))
+  const emptyList = kind === 'group' && !items.length
+  const offset = useEditor((s) => groupOffset(s, node.id))
   const { name, option, group: settings } = items[active] ?? node.data
   const currentGroup = rowId(node.id, active)
   const [picking, setPicking] = useState(false)
@@ -614,6 +677,7 @@ export function Inspector({ node }: { node: Step }) {
   const edit = (patch: Partial<Step['data']>, connectFrom?: string) => {
     if (kind !== 'group') return current().edit(node.id, patch)
     const rows = groupItems(current().nodes.find((n) => n.id === node.id)!.data)
+    if (!rows[active]) return
     rows[active] = { ...rows[active], ...patch, group: patch.group ?? rows[active].group }
     current().edit(node.id, groupPatch(rows), connectFrom)
   }
@@ -632,13 +696,13 @@ export function Inspector({ node }: { node: Step }) {
         <span className="tile">
           <Icon />
         </span>
-        {kind === 'group' ? '代理组列表 · ' + items.length : spec.name}
+        {kind === 'group' ? stepName(node.data) + ' · ' + items.length : spec.name}
       </div>
       {(kind === 'group' || kind === 'dedupe') && <InputConnections node={node} />}
       {kind === 'group' && <GroupRows id={node.id} items={items} panel />}
-      {kind === 'group' && (
+      {kind === 'group' && !emptyList && (
         <div className="editGroupTitle">
-          编辑第 {active + 1} 组
+          编辑第 {offset + active + 1} 组
           <button
             className="editMembers"
             disabled={
@@ -665,6 +729,7 @@ export function Inspector({ node }: { node: Step }) {
           )}
         </div>
       )}
+      {!emptyList && <>
       <label>
         {kind === 'group' ? '代理组名称' : '节点名称'}
         <input
@@ -693,6 +758,7 @@ export function Inspector({ node }: { node: Step }) {
           ))}
         </select>
       </label>
+      </>}
       {kind === 'rule' && (
         <RulePanel
           rules={node.data.rules ?? []}
@@ -700,7 +766,7 @@ export function Inspector({ node }: { node: Step }) {
           apply={(rules) => edit({ rules })}
         />
       )}
-      {settings && (
+      {settings && !emptyList && (
         <>
           <label>
             成员来源
@@ -916,6 +982,25 @@ export function Inspector({ node }: { node: Step }) {
         >
           <Plus size={15} />
           添加代理组
+        </button>
+      )}
+      {kind === 'output' && (
+        <button
+          className="action addGroup"
+          disabled={!incoming}
+          onClick={() => {
+            if (!incoming) return
+            const state = current()
+            const before = state.nodes.find((n) => n.id === incoming.source)
+            if (before?.data.kind === 'group') state.appendGroupList(before.id)
+            else {
+              update({ insert: incoming.id })
+              current().add('group')
+            }
+          }}
+        >
+          <Plus size={15} />
+          添加代理组列表
         </button>
       )}
       {kind === 'output' && (

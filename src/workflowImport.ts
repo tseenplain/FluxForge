@@ -237,6 +237,7 @@ export function identify(text: string, mode: string, raw: string, nodesOnly = fa
   if (!defs.length && !rules.length) nodes.push(step('dedupe', 'dedupe', pos()))
   if (defs.length) {
     const node = step('group', 'group-0', { ...pos(), y: -listOffset(defs.length) })
+    node.data.listName = '代理组列表'
     Object.assign(
       node.data,
       groupPatch(

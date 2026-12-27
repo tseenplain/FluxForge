@@ -51,7 +51,7 @@ export function ProxyView({
 }: Props) {
   const current = focus && rowId(focus.id, focus.index)
   // The graph is evaluated in dependency order. Show groups in the subscription's order.
-  const ordered = [...groups].sort((a, b) => (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity))
+  const ordered = groups.some((g) => g.orderEdited) ? groups : [...groups].sort((a, b) => (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity))
   const groupMap = new Map(groups.map((g) => [g.name, g]))
   const names = nodeNames(rows, groups, hasRules)
   const byName = new Map(names.map((name, i) => [name, rows[i]]))

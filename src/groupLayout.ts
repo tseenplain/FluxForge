@@ -1,5 +1,5 @@
 import type { Data, Step } from './model.ts'
-import { validSettings, strategies, type Settings } from './groups.ts'
+import { defaults, validSettings, strategies, type Settings } from './groups.ts'
 
 export type GroupItem = { name: string; option: string; group: Settings }
 export function validItem(item: GroupItem) {
@@ -28,10 +28,20 @@ export function itemData({ name, option, group }: GroupItem): GroupItem {
 }
 // The first row retains the original node fields so single-group drafts still work.
 export function groupItems(data: Data): GroupItem[] {
-  if (data.kind !== 'group') return []
+  if (data.kind !== 'group' || data.emptyGroupList) return []
   return [{ name: data.name, option: data.option, group: data.group! }, ...(data.moreGroups ?? [])]
 }
 export function groupPatch([first, ...rest]: GroupItem[]) {
+  if (!first) {
+    // Empty lists remain useful connection/move targets; do not retain a hidden removed row.
+    return {
+      name: '代理组',
+      option: strategies[0],
+      group: { ...defaults },
+      moreGroups: undefined,
+      emptyGroupList: true,
+    }
+  }
   return { ...first, moreGroups: rest.length ? rest : undefined }
 }
 export const rowId = (nodeId: string, i: number) => (i === 0 ? nodeId : JSON.stringify([nodeId, i]))
@@ -46,7 +56,7 @@ export function findGroupRow(nodes: Step[], target: string): GroupFocus | undefi
   }
 }
 export function stepName(data: Data) {
-  return data.kind === 'group' ? '代理组列表' : data.name
+  return data.kind === 'group' ? (data.listName ?? '代理组列表') : data.name
 }
 
 // Keep the two ports level with ordinary steps as the list grows to five rows.

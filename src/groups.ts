@@ -49,6 +49,7 @@ export function validSettings(s: Settings) {
 }
 export type Group = {
   sourceOnly?: boolean
+  orderEdited?: boolean
   origin?: string
   sequence?: (string | number)[]
   url?: string

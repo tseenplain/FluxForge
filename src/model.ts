@@ -47,6 +47,9 @@ export type Data = {
   group?: Settings
   rules?: Rule[]
   moreGroups?: GroupItem[]
+  listName?: string
+  listOrderEdited?: boolean
+  emptyGroupList?: boolean
 }
 export type Step = Node<Data, 'step'>
 export type Graph = { nodes: Step[]; edges: Edge[] }
@@ -71,8 +74,47 @@ export function step(kind: Kind, id: string, position: XYPosition): Step {
     },
   }
 }
-export function link(source: string, target: string): Edge {
-  return { id: source + '->' + target, source, target, type: 'wire' }
+export const groupNext = 'group-next'
+export const groupPrevious = 'group-previous'
+export const continuation = (e: Pick<Edge, 'sourceHandle' | 'targetHandle'>) =>
+  e.sourceHandle === groupNext && e.targetHandle === groupPrevious
+
+export function link(
+  source: string,
+  target: string,
+  sourceHandle?: string | null,
+  targetHandle?: string | null,
+): Edge {
+  return {
+    id: source + '->' + target,
+    source,
+    target,
+    type: 'wire',
+    ...(sourceHandle === groupNext && targetHandle === groupPrevious ? { sourceHandle, targetHandle } : {}),
+  }
+}
+export const continueList = (source: string, target: string) => link(source, target, groupNext, groupPrevious)
+
+export function groupOffset({ nodes, edges }: Graph, target: string) {
+  let offset = 0
+  const visited = new Set([target])
+  let id = target
+  for (;;) {
+    const parent = edges.find((e) => e.target === id && continuation(e))
+    if (!parent || visited.has(parent.source)) return offset
+    visited.add(parent.source)
+    const node = nodes.find((n) => n.id === parent.source)
+    if (!node) return offset
+    offset += groupItems(node.data).length
+    id = node.id
+  }
+}
+export function nextListName(nodes: Step[]) {
+  const used = new Set(nodes.filter((n) => n.data.kind === 'group').map((n) => n.data.listName ?? '代理组列表'))
+  let i = 1
+  const label = () => '代理组列表' + (i === 1 ? '' : i)
+  while (used.has(label())) i++
+  return label()
 }
 export function initial(): Draft {
   return {
@@ -86,7 +128,7 @@ export function initial(): Draft {
 export function clean(graph: Graph): Graph {
   return {
     nodes: graph.nodes.map(
-      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, rules } }) => ({
+      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules } }) => ({
         id,
         type: 'step',
         position: { x: position.x, y: position.y },
@@ -109,13 +151,16 @@ export function clean(graph: Graph): Graph {
           ...(kind === 'group'
             ? {
                 group: itemData({ name, option, group: group! }).group,
+                ...(listName ? { listName } : {}),
+                ...(listOrderEdited ? { listOrderEdited: true } : {}),
+                ...(emptyGroupList ? { emptyGroupList: true } : {}),
                 ...(moreGroups?.length ? { moreGroups: moreGroups.map(itemData) } : {}),
               }
             : {}),
         },
       }),
     ),
-    edges: graph.edges.map((e) => link(e.source, e.target)),
+    edges: graph.edges.map((e) => link(e.source, e.target, e.sourceHandle, e.targetHandle)),
   }
 }
 
@@ -134,10 +179,22 @@ export function upstreamInputs({ nodes, edges }: Graph, target: string) {
   return nodes.filter((n) => n.data.kind === 'input' && visited.has(n.id)).map((n) => n.id)
 }
 
-export function connectionError({ nodes, edges }: Graph, source: string, target: string) {
+export function connectionError(
+  { nodes, edges }: Graph,
+  source: string,
+  target: string,
+  sourceHandle?: string | null,
+  targetHandle?: string | null,
+) {
   const a = nodes.find((n) => n.id === source)
   const b = nodes.find((n) => n.id === target)
   if (!a || !b || a.data.kind === 'output' || b.data.kind === 'input') return '请选择有效的输入和输出端口'
+  if (sourceHandle || targetHandle) {
+    if (sourceHandle !== groupNext || targetHandle !== groupPrevious || a.data.kind !== 'group' || b.data.kind !== 'group')
+      return '承接端口仅用于连接两个代理组列表的下端与上端'
+    if (edges.some((e) => continuation(e) && (e.source === source || e.target === target)))
+      return '代理组列表的承接端口只能连接一路'
+  }
   if (edges.some((e) => e.source === source && e.target === target)) return '这两个节点已连接'
   const visited = new Set([target])
   for (const id of visited) {
@@ -161,6 +218,12 @@ export function restore(raw: string): Draft {
       !catalog[kind].options.includes(option) ||
       (kind === 'rule' && !validRules(node.data.rules)) ||
       (kind === 'group' && !validSettings(node.data.group!)) ||
+      (node.data.emptyGroupList !== undefined &&
+        (kind !== 'group' || typeof node.data.emptyGroupList !== 'boolean' ||
+          (node.data.emptyGroupList && !!node.data.moreGroups?.length))) ||
+      (node.data.listOrderEdited !== undefined && (kind !== 'group' || typeof node.data.listOrderEdited !== 'boolean')) ||
+      (node.data.listName !== undefined &&
+        (kind !== 'group' || typeof node.data.listName !== 'string' || !node.data.listName.trim() || node.data.listName.length > 128)) ||
       (node.data.moreGroups !== undefined &&
         (kind !== 'group' ||
           !Array.isArray(node.data.moreGroups) ||
@@ -179,7 +242,7 @@ export function restore(raw: string): Draft {
   }
   const checked: Graph = { nodes: draft.nodes, edges: [] }
   for (const e of draft.edges) {
-    if (connectionError(checked, e.source, e.target)) throw Error()
+    if (connectionError(checked, e.source, e.target, e.sourceHandle, e.targetHandle)) throw Error()
     checked.edges.push(e)
   }
   const v = draft.viewport
@@ -207,16 +270,20 @@ export function combineGroups(graph: Graph): Graph {
     outgoing.set(e.source, next)
   }
   const parent = (n: Step) => byId.get(incoming.get(n.id) ?? '')
-  const canJoin = (n?: Step) => n?.data.kind === 'group' && outgoing.get(n.id)?.length === 1
+  const canJoin = (n?: Step) =>
+    n?.data.kind === 'group' &&
+    !n.data.listName && !n.data.emptyGroupList &&
+    outgoing.get(n.id)?.length === 1 &&
+    !edges.some((e) => e.source === n.id && continuation(e))
   const replacements = new Map<string, Step>(),
     owners = new Map<string, string>()
   for (const first of nodes) {
-    if (first.data.kind !== 'group' || canJoin(parent(first))) continue
+    if (first.data.kind !== 'group' || first.data.listName || first.data.emptyGroupList || canJoin(parent(first)) || edges.some((e) => e.target === first.id && continuation(e))) continue
     let last = first
     const items = groupItems(first.data)
     while (canJoin(last)) {
       const child = byId.get(outgoing.get(last.id)![0])
-      if (child?.data.kind !== 'group' || parent(child) !== last) break
+      if (child?.data.kind !== 'group' || child.data.listName || child.data.emptyGroupList || parent(child) !== last) break
       items.push(...groupItems(child.data))
       owners.set(child.id, first.id)
       last = child
@@ -245,6 +312,6 @@ export function combineGroups(graph: Graph): Graph {
     nodes: nodes.filter((n) => !owners.has(n.id)).map((n) => replacements.get(n.id) ?? n),
     edges: edges
       .filter((e) => !owners.has(e.target))
-      .map((e) => link(owners.get(e.source) ?? e.source, e.target)),
+      .map((e) => link(owners.get(e.source) ?? e.source, e.target, e.sourceHandle, e.targetHandle)),
   }
 }

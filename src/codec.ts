@@ -79,6 +79,28 @@ function decode64(text: string) {
     fail('Base64 内容无效')
   }
 }
+// Accept a plain HTTP(S) subscription URL or a Base64/Base64URL string containing one.
+export function subscriptionAddress(raw: string): string {
+  const isURL = (value: string) => {
+    if (!/^https?:\/\/\S+$/i.test(value) || value.length > 8000) return false
+    try {
+      const url = new URL(value)
+      return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.hostname && !url.username && !url.password
+    } catch {
+      return false
+    }
+  }
+  const value = raw.trim()
+  if (isURL(value)) return value
+  if (value.length <= 16384 && /^[\w+/=\s-]+$/.test(value)) {
+    try {
+      const decoded = decode64(value).trim()
+      if (isURL(decoded)) return decoded
+    } catch { /* show one clear URL error */ }
+  }
+  fail('请输入有效的 HTTP 或 HTTPS 订阅地址，或其 Base64 编码')
+}
+
 function validated(r: Profile): Profile {
   if (!protocols.includes(r.type)) fail('暂不支持此协议')
   if (!Number.isInteger(r.port) || r.port < 1 || r.port > 65535) fail('端口须为 1–65535')

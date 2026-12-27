@@ -12,7 +12,7 @@ import {
   saveWorkspace,
 } from './editor'
 import { identify, nodeSource, type Plan } from './workflowImport'
-import { Invalid, limit } from './codec'
+import { Invalid, limit, subscriptionAddress } from './codec'
 import { simulate, exportFile, type Results, type Source, type Sources, type Cache } from './simulate'
 
 const cache: Cache = new Map()
@@ -99,6 +99,19 @@ function put(id: string, source: Source) {
 }
 export function changeInput(id: string, mode: string, raw: string) {
   put(id, { mode, raw })
+}
+export function decodeInputAddress(id: string, raw: string, announce = true) {
+  try {
+    const address = subscriptionAddress(raw)
+    if (address !== raw.trim()) {
+      changeInput(id, '订阅链接', address)
+      if (announce) current().show('已解析 Base64 订阅地址')
+    }
+    return address
+  } catch (e) {
+    if (announce) current().show(e instanceof Invalid ? e.message : '订阅地址解析失败')
+    return ''
+  }
 }
 function parsedSource(mode: string, raw: string, text: string, workflow = false): Source {
   if (workflow) {
@@ -205,11 +218,11 @@ export async function readInput(mode: string, raw: string, file?: File, signal?:
     if (file.size > limit) throw new Invalid('文件超过 1 MiB 限制')
     text = await file.text()
   } else if (mode === '订阅链接') {
-    if (!/^https?:\/\/\S+$/i.test(text.trim())) throw new Invalid('请输入有效的 HTTP 或 HTTPS 订阅地址')
+    const address = subscriptionAddress(text)
     const resp = await fetch('/api/v1/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-FluxForge': 'local' },
-      body: JSON.stringify({ url: text.trim() }),
+      body: JSON.stringify({ url: address }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(16000)]) : AbortSignal.timeout(16000),
     })
     if (!resp.ok) {
@@ -227,7 +240,13 @@ export async function loadSource(id: string, file?: File) {
   if (!mode || mode.startsWith('示例')) return
   const old = get().sources.get(id)
   if (old?.busy && !file) return
-  const task = { mode, raw: file ? '' : (old?.raw ?? ''), busy: true }
+  let raw = file ? '' : (old?.raw ?? '')
+  if (mode === '订阅链接') {
+    const address = decodeInputAddress(id, raw)
+    if (!address) return
+    raw = address
+  }
+  const task = { mode, raw, busy: true }
   put(id, task)
   try {
     const text = await readInput(mode, task.raw, file)

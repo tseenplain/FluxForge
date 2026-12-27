@@ -33,7 +33,7 @@ import {
   Clipboard,
   Unplug,
 } from 'lucide-react'
-import { changeInput, download, loadSource, single, useRuntime } from './runtime'
+import { changeInput, decodeInputAddress, download, loadSource, single, useRuntime } from './runtime'
 import { formats } from './codec'
 import {
   memberNames,
@@ -825,7 +825,20 @@ export function Inspector({ node }: { node: Step }) {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="http://… 或 https://…"
+                placeholder="HTTP / HTTPS 地址或 Base64"
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData('text')
+                  if (!/^https?:\/\//i.test(text.trim())) {
+                    const address = decodeInputAddress(node.id, text, false)
+                    if (address) {
+                      e.preventDefault()
+                      current().show('已解析 Base64 订阅地址')
+                    }
+                  }
+                }}
+                onBlur={() => {
+                  if (source?.raw.trim() && !/^https?:\/\//i.test(source.raw.trim())) decodeInputAddress(node.id, source.raw, false)
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && source?.raw.trim() && !source.busy) void loadSource(node.id)
                 }}
@@ -847,6 +860,10 @@ export function Inspector({ node }: { node: Step }) {
             </label>
           )}
           <div className="sourceActions">
+            {option === '订阅链接' && <button disabled={!source?.raw.trim() || source.busy} onClick={() => {
+              const value = decodeInputAddress(node.id, source?.raw ?? '')
+              if (value && value === source?.raw.trim()) current().show('当前订阅地址有效')
+            }}>Base64 解析</button>}
             <button
               className="action publish"
               disabled={!source?.raw.trim() || source.busy}

@@ -871,7 +871,7 @@ export function Inspector({ node }: { node: Step }) {
             <button onClick={() => changeInput(node.id, option, '')}>清空</button>
           </div>
           <p>
-            仅本页使用，刷新后清除。
+            仅保存在当前标签页，刷新可恢复；清空或关闭标签页后需重新导入。
             {option === '订阅链接' ? '地址明文显示，由本机服务读取。' : '本地解析，最大 1 MiB。'}
           </p>
           {!!source?.sourceGroups && (

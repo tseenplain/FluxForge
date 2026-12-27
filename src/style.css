@@ -319,6 +319,19 @@ i {
   width: 170px;
   min-width: 60px;
 }
+.historyTools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.historyTools .icon {
+  width: 30px;
+  height: 32px;
+}
+@media (max-width: 600px) {
+  .historyTools .icon { width: 25px; }
+}
 .saved {
   font-size: 12px;
   color: var(--muted);

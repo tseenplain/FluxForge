@@ -306,9 +306,15 @@ function persist() {
   try {
     localStorage.setItem(s.workspace, JSON.stringify(draft))
     update({ saved: true })
+    return true
   } catch {
     update({ saved: false })
+    return false
   }
+}
+export function saveWorkspace() {
+  clearTimeout(saveTimer)
+  return persist()
 }
 useEditor.subscribe((s, prev) => {
   if (

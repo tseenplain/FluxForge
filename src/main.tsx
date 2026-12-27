@@ -23,6 +23,7 @@ import {
   Play,
   Plus,
   Redo2,
+  Save,
   Sun,
   Undo2,
   Download,
@@ -37,7 +38,7 @@ import {
 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './style.css'
-import { download, pause, run, useRuntime, switchWorkflow, manageProject } from './runtime'
+import { download, pause, run, useRuntime, switchWorkflow, manageProject, manualSave } from './runtime'
 import { WorkflowImport } from './ImportDialog'
 import { hasPendingImport } from './importRecovery'
 import { catalog, type Kind, type Step } from './model'
@@ -174,6 +175,11 @@ function App() {
         setPopup('')
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        manualSave()
+        return
+      }
       if ((e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return
       const editor = current(),
         k = e.key.toLowerCase()
@@ -293,6 +299,17 @@ function App() {
                 ))}
               </div>
             )}
+          </div>
+          <div className="historyTools" aria-label="工作流历史与保存">
+            <IconButton tip="撤销 (Ctrl Z)" disabled={!s.undo.length} onClick={() => s.history('undo')}>
+              <Undo2 />
+            </IconButton>
+            <IconButton tip="重做 (Ctrl Y)" disabled={!s.redo.length} onClick={() => s.history('redo')}>
+              <Redo2 />
+            </IconButton>
+            <IconButton tip="手动保存 (Ctrl S)" onClick={manualSave}>
+              <Save />
+            </IconButton>
           </div>
           <span className="saved">
             {s.saved ? <CloudCheck /> : <CloudOff />}
@@ -446,13 +463,6 @@ function App() {
             <IconButton tip="平移 (H)" active={pan} onClick={() => setPan(true)}>
               <Hand />
             </IconButton>
-            <i />
-            <IconButton tip="撤销 (Ctrl Z)" disabled={!s.undo.length} onClick={() => s.history('undo')}>
-              <Undo2 />
-            </IconButton>
-            <IconButton tip="重做 (Ctrl Y)" disabled={!s.redo.length} onClick={() => s.history('redo')}>
-              <Redo2 />
-            </IconButton>
           </div>
           <div className="panel zoom">
             <IconButton tip="缩小" onClick={() => flow.zoomOut()}>
@@ -509,7 +519,7 @@ function App() {
               <p>Delete 删除 · Esc 关闭面板</p>
               <p>
                 V0.2 支持文本、文件与 HTTP / HTTPS
-                订阅导入。点击输入切换来源，点击输出选择下载格式。真实输入仅在本页有效。
+                订阅导入。点击输入切换来源，点击输出选择下载格式。真实输入仅保留在当前标签页，刷新可恢复。
               </p>
             </section>
           </div>

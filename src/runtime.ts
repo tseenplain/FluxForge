@@ -9,14 +9,20 @@ import {
   projectDraft,
   createProject,
   deleteProject,
+  saveWorkspace,
 } from './editor'
 import { identify, nodeSource, type Plan } from './workflowImport'
 import { Invalid, limit } from './codec'
 import { simulate, exportFile, type Results, type Source, type Sources, type Cache } from './simulate'
 
 const cache: Cache = new Map()
-// Development only. Keep the source in memory for local re-parsing across a Vite restart.
-const loadedText = new WeakMap<Source, string>()
+// Source text never enters the persistent canvas draft; the current tab
+// can restore them on refresh without fetching subscriptions again.
+type Loaded = { text: string; workflow: boolean }
+const loadedText = new WeakMap<Source, Loaded>()
+const sessionKey = 'fluxforge.session.inputs.v1'
+let sourceTimer: number | undefined
+let storageWarned = false
 type Runtime = { sources: Sources; results: Results; paused: boolean; running: boolean }
 export const useRuntime = create<Runtime>(() => ({
   sources: new Map(),
@@ -28,7 +34,10 @@ const get = useRuntime.getState
 const set = useRuntime.setState
 const inactive = new Map<string, Sources>()
 window.addEventListener('storage', (event) => {
-  if (event.key && event.newValue === null && event.storageArea === localStorage) inactive.delete(event.key)
+  if (event.key && event.newValue === null && event.storageArea === localStorage) {
+    inactive.delete(event.key)
+    scheduleSources()
+  }
 })
 export function manageProject(action: 'create' | 'delete', value: string) {
   if (get().running || [...get().sources.values()].some((source) => source.busy))
@@ -38,6 +47,7 @@ export function manageProject(action: 'create' | 'delete', value: string) {
     else {
       deleteProject(value)
       inactive.delete(value)
+      scheduleSources()
     }
   } catch (error) {
     if (error instanceof DOMException) return '本地存储操作失败，请检查浏览器存储权限和可用空间'
@@ -55,7 +65,7 @@ export function importWorkflow(plan: Plan, text: string) {
   if (plan.skipped || get().running || [...get().sources.values()].some((s) => s.busy)) return false
   const id = newWorkspaceId()
   if (plan.source) {
-    if (import.meta.hot) loadedText.set(plan.source, text)
+    loadedText.set(plan.source, { text, workflow: true })
     inactive.set(id, new Map([['input', plan.source]]))
   }
   openWorkspace(id, plan.draft)
@@ -94,93 +104,101 @@ function parsedSource(mode: string, raw: string, text: string, workflow = false)
   if (workflow) {
     const plan = identify(text, mode, raw)
     if (!plan.source || plan.skipped) throw new Invalid(plan.skipped || '请导入节点配置')
-    if (import.meta.hot) loadedText.set(plan.source, text)
+    loadedText.set(plan.source, { text, workflow: true })
     return plan.source
   }
   const source = nodeSource(text, mode, raw)
-  if (import.meta.hot) loadedText.set(source, text)
+  loadedText.set(source, { text, workflow: false })
   return source
 }
 
-if (import.meta.hot) {
-  const key = 'fluxforge.dev.reload'
-  let updating = false
-  import.meta.hot.on('vite:beforeFullReload', ({ path }) => {
-    if (path?.endsWith('.html') && path !== '/index.html') return
-    updating = true
-    window.setTimeout(() => {
-      updating = false
-    }, 3000)
-  })
-  import.meta.hot.on('vite:ws:disconnect', () => {
-    updating = true
-  })
-  // Only hand off on an actual dev-server reload, never on a test run or normal page refresh.
-  window.addEventListener('pagehide', () => {
-    if (!updating) return
-    const all = new Map(inactive).set(current().workspace, get().sources)
-    const entries = Array.from(all).flatMap(([workspace, sources]) =>
-      Array.from(sources, ([id, source]) => ({
+function persistSources() {
+  const all = new Map(inactive).set(current().workspace, get().sources)
+  const entries = Array.from(all).flatMap(([workspace, sources]) =>
+    Array.from(sources, ([id, source]) => {
+      const loaded = loadedText.get(source)
+      return {
         workspace,
         id,
         mode: source.mode,
         raw: source.raw,
-        text: source.raw === loadedText.get(source) ? undefined : loadedText.get(source),
-        parsed: !!source.rows,
+        text: loaded?.text === source.raw ? undefined : loaded?.text,
+        parsed: !!source.rows && !!loaded,
+        workflow: loaded?.workflow,
         error: source.error,
-      })),
-    )
-    if (!entries.length) return
-    try {
-      sessionStorage.setItem(key, JSON.stringify({ time: Date.now(), entries }))
-    } catch {
-      current().show('浏览器临时存储不可用，开发更新无法恢复输入')
-    }
-  })
+      }
+    }).filter((entry) => entry.raw || entry.parsed),
+  )
   try {
-    const saved = sessionStorage.getItem(key)
-    if (saved) {
-      sessionStorage.removeItem(key)
-      const { time, entries } = JSON.parse(saved)
-      const sources: Sources = new Map()
-      if (Date.now() - time < 60000 && Array.isArray(entries)) {
-        for (const { workspace = current().workspace, id, mode, raw, text, parsed, error } of entries) {
-          const active = workspace === current().workspace
-          const draft = active ? current() : projectDraft(workspace)
-          if (
-            typeof raw !== 'string' ||
-            !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)
-          )
-            continue
-          const target = active ? sources : (inactive.get(workspace) ?? new Map())
-          if (!active) inactive.set(workspace, target)
-          try {
-            target.set(
-              id,
-              parsed
-                ? parsedSource(
-                    mode,
-                    raw,
-                    text ?? raw,
-                    draft.nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
-                  )
-                : { mode, raw, error },
-            )
-          } catch (e) {
-            target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
-          }
-        }
-      }
-      if (sources.size) {
-        set({ sources })
-        calculate()
-        current().show('开发更新已恢复 ' + sources.size + ' 路输入')
-      }
-    }
+    if (entries.length) sessionStorage.setItem(sessionKey, JSON.stringify({ entries }))
+    else sessionStorage.removeItem(sessionKey)
+    storageWarned = false
+    return true
   } catch {
-    current().show('开发更新无法恢复临时输入')
+    // Never resurrect an earlier snapshot after an edit or source deletion.
+    try { sessionStorage.removeItem(sessionKey) } catch { /* unavailable */ }
+    if (!storageWarned) {
+      storageWarned = true
+      current().show('浏览器临时存储失败，刷新后可能需要重新导入')
+    }
+    return false
   }
 }
+function scheduleSources() {
+  window.clearTimeout(sourceTimer)
+  sourceTimer = window.setTimeout(persistSources, 180)
+}
+export function manualSave() {
+  window.clearTimeout(sourceTimer)
+  const canvas = saveWorkspace()
+  const sources = persistSources()
+  current().show(canvas && sources ? '已手动保存工程和本页数据源' : '部分保存失败，请检查浏览器存储空间')
+}
+useRuntime.subscribe((s, old) => {
+  if (s.sources !== old.sources) scheduleSources()
+})
+window.addEventListener('pagehide', () => {
+  window.clearTimeout(sourceTimer)
+  persistSources()
+})
+
+try {
+  const legacyKey = 'fluxforge.dev.reload'
+  const saved = sessionStorage.getItem(sessionKey)
+  const legacy = sessionStorage.getItem(legacyKey)
+  sessionStorage.removeItem(legacyKey)
+  if (saved || legacy) {
+    const restored = JSON.parse(saved ?? legacy!)
+    const entries = (!saved && Date.now() - restored.time >= 60000) ? [] : restored.entries
+    const sources: Sources = new Map()
+    if (Array.isArray(entries)) {
+      for (const { workspace = current().workspace, id, mode, raw, text, parsed, workflow, error } of entries) {
+        const active = workspace === current().workspace
+        const draft = active ? current() : projectDraft(workspace)
+        if (typeof raw !== 'string' || !draft?.nodes.some((n) => n.id === id && n.data.kind === 'input' && n.data.option === mode)) continue
+        const target = active ? sources : (inactive.get(workspace) ?? new Map())
+        if (!active) inactive.set(workspace, target)
+        try {
+          const source: Source = parsed
+            ? parsedSource(mode, raw, text ?? raw, workflow ?? draft.nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)))
+            : { mode, raw, error }
+          target.set(id, source)
+        } catch (e) {
+          target.set(id, { mode, raw, error: e instanceof Invalid ? e.message : '请重新导入' })
+        }
+      }
+    }
+    if (sources.size) {
+      set({ sources })
+      calculate()
+      current().show('已恢复本页 ' + sources.size + ' 路数据源')
+    }
+    persistSources()
+  }
+} catch {
+  current().show('浏览器临时数据源恢复失败，请重新导入')
+}
+
 export async function readInput(mode: string, raw: string, file?: File, signal?: AbortSignal) {
   let text = raw
   if (file) {
@@ -216,7 +234,7 @@ export async function loadSource(id: string, file?: File) {
     if (get().sources.get(id) !== task) return
     const source = parsedSource(
       mode,
-      task.raw,
+      file ? text : task.raw,
       text,
       current().nodes.some((n) => groupItems(n.data).some((item) => item.group.origin)),
     )

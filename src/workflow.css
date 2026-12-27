@@ -258,6 +258,14 @@
   }
 }
 @media (max-width: 520px) {
+  header {
+    flex-wrap: wrap;
+    min-height: 57px;
+    height: auto;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  header .title { max-width: 105px; }
   .workflowImport {
     padding: 16px;
   }

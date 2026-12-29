@@ -1,5 +1,6 @@
 import { formats, Invalid, limit, parseSource, type SourceInfo } from './codec.ts'
-import { link, restore, step, type Draft } from './model.ts'
+import { captureDns } from './importedDns.ts'
+import { attachImportedDns, link, restore, step, type Draft } from './model.ts'
 import { fromDefinition, type Definition, type Group, type Strategy } from './groups.ts'
 import { project, simulate, registerGroups, type Source } from './simulate.ts'
 import { groupPatch, listOffset } from './groupLayout.ts'
@@ -152,6 +153,7 @@ export function nodeSource(text: string, mode: string, raw: string): Source {
 }
 
 export type Plan = {
+  hasDns?: boolean
   ruleReport?: RuleReport
   draft: Draft
   source?: Source
@@ -160,7 +162,7 @@ export type Plan = {
   notes: string[]
   skipped?: string
 }
-export function identify(text: string, mode: string, raw: string, nodesOnly = false): Plan {
+export function identify(text: string, mode: string, raw: string, nodesOnly = false, keepDns = false): Plan {
   if (new TextEncoder().encode(text).length > limit) invalid('超过 1 MiB 大小限制')
   if (text.trimStart().startsWith('{')) {
     let obj
@@ -190,7 +192,7 @@ export function identify(text: string, mode: string, raw: string, nodesOnly = fa
     info = meta
   })
   const notes = new Set<string>()
-  if (info.extra) notes.add('DNS、监听等全局配置不会导入')
+  if (info.extra) notes.add('监听地址、端口、控制接口等其他全局配置不会导入')
   if (profiles.some((p) => p.skipCertVerify)) notes.add('部分节点配置会跳过 TLS 证书验证')
   let defs: Definition[] = []
   let skipped: string | undefined
@@ -215,6 +217,19 @@ export function identify(text: string, mode: string, raw: string, nodesOnly = fa
     providers: info.providers,
   }
   registerGroups(source.rows!, defs)
+  const dns =
+    !nodesOnly &&
+    captureDns(
+      info.dns,
+      info.format === formats[1],
+      [...profiles.map((p) => p.name), ...defs.map((g) => g.name)],
+      info.direct.includes('DIRECT'),
+    )
+  if (dns && keepDns) {
+    source.importedDns = dns
+    dns.omitted.forEach((note) => notes.add(note))
+  } else if (!dns && info.dns !== undefined)
+    notes.add('已跳过 DNS · ' + (nodesOnly ? '仅使用节点' : '配置不是对象'))
   const target = info.format === formats[1] ? formats[1] : formats[0]
   const input = step('input', 'input', { x: 0, y: 0 })
   input.data.option = mode
@@ -260,15 +275,17 @@ export function identify(text: string, mode: string, raw: string, nodesOnly = fa
   output.data.option = target
   nodes.push(output)
   const edges = nodes.slice(1).map((n, i) => link(nodes[i].id, n.id))
-  const draft = { nodes, edges, title: '导入工作流' }
+  const base = { nodes, edges, title: '导入工作流' }
+  const draft = source.importedDns ? attachImportedDns(base,input.id) : base
   const results = simulate(draft, new Map([['input', source]]))
-  const reason = nodes.map((n) => results.get(n.id)!.issue).find(Boolean)
+  const reason = draft.nodes.map((n) => results.get(n.id)!.issue).find(Boolean)
   if (reason && !skipped) {
-    if (defs.length) skipped = reason
+    if (defs.length && !reason.startsWith('dns.')) skipped = reason
     else notes.add(reason)
   }
   return {
     draft,
+    hasDns: !!dns,
     source,
     format: (info.base64 ? 'Base64 · ' : '') + info.format,
     count: profiles.length,

@@ -50,6 +50,61 @@
   border-bottom: 1px solid var(--border);
   margin-bottom: 4px;
 }
+.templateChoices {
+  border: 0;
+  padding: 0;
+  margin: 18px 0 0;
+  min-width: 0;
+}
+.templateChoices legend {
+  color: var(--sub);
+  padding: 0;
+}
+.projectDialog .templateChoices label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.projectDialog .templateChoices label:has(:checked) {
+  background: var(--light);
+  border-color: var(--orange);
+}
+.projectDialog .templateChoices input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--orange);
+}
+.templateChoices strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.templateChoices small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 3px;
+}
+.importedDns summary {
+  cursor: pointer;
+  color: var(--focus);
+}
+.importedDns pre {
+  overflow: auto;
+  max-height: 220px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 0;
+  line-height: 1.6;
+  user-select: text;
+}
 .projectDialog {
   width: min(400px, 94vw);
 }
@@ -194,6 +249,27 @@
   width: 26px;
   height: 26px;
 }
+.results .dnsNotice {
+  padding: 5px 22px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--focus);
+}
+.workflowImport label.keepDns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text);
+  cursor: pointer;
+}
+.workflowImport .keepDns input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--orange);
+}
 .importSummary {
   background: var(--soft);
   border-radius: 11px;
@@ -277,7 +353,9 @@
     padding: 5px 8px;
     gap: 4px;
   }
-  header .title { max-width: 105px; }
+  header .title {
+    max-width: 105px;
+  }
   .workflowImport {
     padding: 16px;
   }

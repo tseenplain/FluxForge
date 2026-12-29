@@ -17,6 +17,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Server,
   Table2,
   Terminal,
   Trash2,
@@ -31,6 +32,7 @@ import { ProxyView, proxyListing, Relay } from './ProxyView'
 import { NodeDialog, type NodeAction } from './PreviewNodes'
 import { RulePreview } from './RuleEditor'
 import { Relations } from './Relations'
+import { DnsPreview } from './DnsPreview'
 import './processing.css'
 
 const flags: Record<string, React.ReactNode> = {
@@ -273,6 +275,11 @@ function FilePreview({ currentId }: { currentId?: string }) {
           下载文件
         </button>
       </div>
+      {result.dnsNotes?.map((note) => (
+        <p className="dnsNotice" key={note}>
+          {note}
+        </p>
+      ))}
       {file ? (
         <pre tabIndex={0} onKeyDown={(e) => e.stopPropagation()}>
           {file}
@@ -284,12 +291,12 @@ function FilePreview({ currentId }: { currentId?: string }) {
   )
 }
 
-const tabs = ['节点预览', '输出文件', '输入对比', '原始数据', '运行日志', '关系预览']
-const icons = [LayoutGrid, FileCode2, ArrowLeftRight, Braces, Terminal, Network]
+const tabs = ['节点预览', 'DNS 预览', '输出文件', '输入对比', '原始数据', '运行日志', '关系预览'] as const
+const icons = [LayoutGrid, Server, FileCode2, ArrowLeftRight, Braces, Terminal, Network]
 export function Preview() {
   const { nodes, edges, inspect, groupFocus, show } = useEditor()
   const { results, running } = useContext(PreviewContext)
-  const [tab, setTab] = useState(0),
+  const [tab, setTab] = useState<(typeof tabs)[number]>('节点预览'),
     [q, setQ] = useState('')
   const [full, setFull] = useState(false),
     [hidden, setHidden] = useState(false)
@@ -303,12 +310,12 @@ export function Preview() {
   const res = node && results.get(node.id)
   const routing = node?.data.kind === 'rule'
   useEffect(() => {
-    if (routing) {
-      setTab(0)
+    if (routing || node?.data.kind === 'dns') {
+      setTab(routing ? '节点预览' : 'DNS 预览')
       setHidden(false)
       setQ('')
     }
-  }, [routing, node?.id])
+  }, [routing, node?.id, node?.data.kind])
   const focus = groupFocus?.id === inspect ? groupFocus : undefined
   const [choices, setChoices] = useState(new Map<string, string>())
   const [editingRow, setEditingRow] = useState<Row>()
@@ -316,13 +323,13 @@ export function Preview() {
   useEffect(() => {
     if (!focus) return
     setQ('')
-    setTab(0)
+    setTab('节点预览')
     setHidden(false)
     setFull(false)
     setView(undefined)
   }, [focus])
   const cards =
-    tab === 0 &&
+    tab === '节点预览' &&
     !routing &&
     (view ? view === 'cards' : node?.data.kind === 'output' || node?.data.kind === 'group')
   const matches = (r: Row) => Object.values(r).join(' ').toLowerCase().includes(q.trim().toLowerCase())
@@ -330,7 +337,7 @@ export function Preview() {
   const listing = cards && res ? proxyListing(res.after, res.groups, !!res.rules.length, q) : undefined
   const managing =
     !hidden &&
-    tab === 0 &&
+    tab === '节点预览' &&
     !routing &&
     !running &&
     node &&
@@ -503,10 +510,10 @@ export function Preview() {
           const Icon = icons[i]
           return (
             <button
-              className={tab === i ? 'chosen' : ''}
+              className={tab === t ? 'chosen' : ''}
               key={t}
               onClick={() => {
-                setTab(i)
+                setTab(t)
                 setHidden(false)
               }}
             >
@@ -518,7 +525,7 @@ export function Preview() {
         })}
         <span className="flex" />
         <span className="example">{res?.sample ? '示例数据' : '本地处理'}</span>
-        {!hidden && tab === 0 && !routing && (
+        {!hidden && tab === '节点预览' && !routing && (
           <div className="viewSwitch">
             <IconButton tip="代理视图" active={cards} onClick={() => setView('cards')}>
               <LayoutGrid />
@@ -528,7 +535,7 @@ export function Preview() {
             </IconButton>
           </div>
         )}
-        {!hidden && (tab === 0 || tab === 2) && !(routing && tab === 0) && (
+        {!hidden && (tab === '节点预览' || tab === '输入对比') && !(routing && tab === '节点预览') && (
           <label className="search">
             <Search />
             <input
@@ -614,9 +621,11 @@ export function Preview() {
         <div className={'results' + (cards ? ' proxyResults' : '')} key={tab + '-' + node?.id}>
           {running ? (
             <p>正在运行…</p>
-          ) : tab === 1 ? (
+          ) : tab === 'DNS 预览' ? (
+            <DnsPreview currentId={node?.id} />
+          ) : tab === '输出文件' ? (
             <FilePreview currentId={node?.id} />
-          ) : tab === 4 ? (
+          ) : tab === '运行日志' ? (
             <div className="log">
               {nodes.map((n) => {
                 const r = results.get(n.id)!
@@ -630,11 +639,11 @@ export function Preview() {
             </div>
           ) : !res || res.issue ? (
             <p>{res?.issue || '请添加单元'}</p>
-          ) : tab === 5 ? (
+          ) : tab === '关系预览' ? (
             <Relations result={res} />
-          ) : tab === 3 ? (
+          ) : tab === '原始数据' ? (
             <pre>{JSON.stringify(routing ? res.rules : res.after, null, 2)}</pre>
-          ) : tab === 2 ? (
+          ) : tab === '输入对比' ? (
             <div className="compare">
               <article>
                 输入 · {res.before.length}

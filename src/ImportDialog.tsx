@@ -202,6 +202,39 @@ export function WorkflowImport({ close }: { close: () => void }) {
                   ))}
                 </div>
               )}
+              {plan.hasDns && !plan.skipped && (
+                <>
+                  <label className="keepDns">
+                    <input
+                      type="checkbox"
+                      checked={!!plan.source?.importedDns}
+                      onChange={(e) => {
+                        try {
+                          setResult({
+                            ...result,
+                            plan: identify(
+                              result.text,
+                              result.sourceMode,
+                              result.raw,
+                              false,
+                              e.target.checked,
+                            ),
+                          })
+                          setError('')
+                        } catch (error) {
+                          setError(error instanceof Invalid ? error.message : '无法读取 DNS 配置')
+                        }
+                      }}
+                    />
+                    保留原配置的 DNS 设置
+                  </label>
+                  <p>
+                    {plan.source?.importedDns
+                      ? '已连接 DNS 配置单元。点击卡片可查看、改用自定义或停用。跳过本地监听，跨格式限制见「输出文件」。'
+                      : '默认忽略来源中的 DNS 设置。'}
+                  </p>
+                </>
+              )}
               {(!!rules.length || !!plan.ruleReport?.skipped) && (
                 <details className="importRules" open={!!plan.ruleReport?.skipped}>
                   <summary>

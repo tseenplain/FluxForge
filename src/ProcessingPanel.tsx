@@ -96,7 +96,7 @@ export function ProcessingPanel({ node, parent }: { node: Step; parent?: Result 
             onChange={(e) => change({ policy: e.target.value })}
           />
         </label>
-        <p>每行一个 IP 地址。Mihomo 还支持 https:// 和 tls:// 地址。可在「输出文件」中查看最终配置。</p>
+        <p>每行一个 IP 地址。Mihomo 还支持 https:// 和 tls:// 地址。在「DNS 预览」中切换输出可核对最终配置。</p>
       </>
     )
   const rows = parent?.after ?? []

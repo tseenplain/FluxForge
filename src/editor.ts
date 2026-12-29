@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { attachImportedDns, exampleProject, type ProjectTemplate } from './model.ts'
 import { applyNodeChanges, applyEdgeChanges } from '@xyflow/react'
 import type { NodeChange, EdgeChange, XYPosition, Viewport } from '@xyflow/react'
 import { clean, connectionError, continuation, continueList, groupOffset, initial, link, nextListName, restore, step, storageKey, width, gap } from './model.ts'
@@ -465,8 +466,18 @@ const histories = new Map<string, Pick<Editor, 'undo' | 'redo'>>()
 export function newWorkspaceId() {
   return prefix + genId()
 }
-export function createProject(title: string) {
-  const draft = { ...initial(), title: title.trim() }
+export function upgradeDnsCard(workspace:string,inputId:string) {
+  const draft=projects.get(workspace)
+  if (!draft) return
+  const next=attachImportedDns(draft,inputId)
+  if(next===draft)return
+  localStorage.setItem(workspace,JSON.stringify(next))
+  projects.set(workspace,next)
+  if(current().workspace===workspace)update({...next,viewport:undefined,fit:current().fit+1})
+}
+
+export function createProject(title: string,template:ProjectTemplate='simple') {
+  const draft = { ...exampleProject(template), title: title.trim() }
   if (!draft.title || draft.title.length > 36) throw Error('工程名称请填写 1 至 36 个字符')
   const id = newWorkspaceId()
   // 先写入新草稿，存储空间不足时允许用户留在原工程重试。

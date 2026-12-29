@@ -31,6 +31,7 @@ import {
   FileInput,
   ChevronDown,
   Workflow,
+  Rss,
   Trash2,
   X,
   Pencil,
@@ -42,10 +43,11 @@ import './style.css'
 import { download, pause, run, useRuntime, switchWorkflow, manageProject, manualSave } from './runtime'
 import { WorkflowImport } from './ImportDialog'
 import { hasPendingImport } from './importRecovery'
-import { catalog, type Kind, type Step } from './model'
+import { catalog, type Kind, type Step, type ProjectTemplate } from './model'
 import { current, dismiss, inspectNode, select, projectList, update, useEditor } from './editor'
 import { Card, IconButton, Inspector, Library, Menu, openMenu, PreviewContext, Wire, StepList } from './parts'
 import { Preview } from './Preview'
+import { Publications } from './Publications'
 
 const nodeTypes = { step: Card },
   edgeTypes = { wire: Wire }
@@ -54,9 +56,16 @@ const themeIcons = [Monitor, Sun, Moon]
 const fitOptions = { padding: 0.16, maxZoom: 1 }
 type ProjectAction = { action: 'create'; title: string } | { action: 'delete'; title: string; id: string }
 
+const projectTemplates = [
+  ['simple', '简单配置', '示例输入 → 节点去重 → Mihomo 输出'],
+  ['advanced', '高级配置', '双输入去重、代理组、规则、DNS 和双格式输出'],
+  ['empty', '空白工程', '从空画布开始，自行添加单元'],
+] as const
+
 function ProjectDialog({ request, close }: { request: ProjectAction; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState(request.title)
+  const [template, setTemplate] = useState<ProjectTemplate>('simple')
   const [error, setError] = useState('')
   const creating = request.action === 'create'
   useEffect(() => {
@@ -78,6 +87,7 @@ function ProjectDialog({ request, close }: { request: ProjectAction; close: () =
           const problem = manageProject(
             request.action,
             request.action === 'delete' ? request.id : name.trim(),
+            template,
           )
           if (problem) setError(problem)
           else close()
@@ -97,9 +107,33 @@ function ProjectDialog({ request, close }: { request: ProjectAction; close: () =
           </label>
         ) : (
           <p>
-            确定删除「{request.title}」？此操作会清除该工程的画布、数据源和节点修改，无法撤销。
+            确定删除「{request.title}
+            」？此操作会清除该工程的画布、数据源和节点修改，无法撤销。已发布链接仍可在「订阅发布」中单独撤销。
             {projectList().length === 1 && '删除后将打开一个新的未命名工程。'}
           </p>
+        )}
+        {creating && (
+          <fieldset className="templateChoices">
+            <legend>起始配置</legend>
+            {projectTemplates.map(([id, title, description]) => (
+              <label key={id}>
+                <input
+                  type="radio"
+                  name="template"
+                  aria-label={title}
+                  checked={template === id}
+                  onChange={() => setTemplate(id)}
+                />
+                <span>
+                  <strong>{title}</strong>
+                  <small>{description}</small>
+                </span>
+              </label>
+            ))}
+            {template !== 'empty' && (
+              <p>示例使用模拟节点，可直接查看处理结果。下载或发布前请换成真实输入。</p>
+            )}
+          </fieldset>
         )}
         {error && <p role="alert">{error}</p>}
         <footer>
@@ -366,6 +400,15 @@ function App() {
             <Play size={16} />
             {running ? '运行中' : '运行'}
           </button>
+          <button
+            className="action importFlow"
+            title="订阅发布"
+            aria-label="订阅发布"
+            onClick={() => setPopup('subscriptions')}
+          >
+            <Rss />
+            <span>订阅发布</span>
+          </button>
           <button className="action publish" title="下载输出节点配置" onClick={saveFile}>
             <Download size={16} />
             下载
@@ -494,6 +537,7 @@ function App() {
         </div>
         <Preview key={s.workspace} />
         {popup === 'import' && <WorkflowImport close={() => setPopup('')} />}
+        {popup === 'subscriptions' && <Publications close={() => setPopup('')} />}
         {projectAction && <ProjectDialog request={projectAction} close={() => setProjectAction(undefined)} />}
         <Menu />
         {s.toast && (
@@ -519,7 +563,7 @@ function App() {
               <p>Ctrl + C / V 复制粘贴 · Ctrl + Z / Y 撤销重做</p>
               <p>Delete 删除 · Esc 关闭面板</p>
               <p>
-                V0.2.5 支持文本、文件与 HTTP / HTTPS
+                V0.3 支持文本、文件与 HTTP / HTTPS
                 订阅导入。点击输入切换来源，点击输出选择下载格式。工程及真实输入保存在当前浏览器，删除工程会清除对应数据。
               </p>
             </section>
@@ -529,8 +573,10 @@ function App() {
     </PreviewContext.Provider>
   )
 }
-void restoreProjects().then(() => createRoot(document.getElementById('root')!).render(
-  <ReactFlowProvider>
-    <App />
-  </ReactFlowProvider>,
-))
+void restoreProjects().then(() =>
+  createRoot(document.getElementById('root')!).render(
+    <ReactFlowProvider>
+      <App />
+    </ReactFlowProvider>,
+  ),
+)

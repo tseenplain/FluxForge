@@ -1,6 +1,6 @@
 # 系统架构设计
 
-## 已确认的边界
+## 目标架构（后续版本）
 
 D41–D45、D50 确定 Windows 本地开发、Linux 生产环境、Docker Compose 默认部署。前端使用 React、TypeScript、Vite 和 React Flow。后端采用 Go 与 Gin，API 和独立 Worker 共享业务模块。PostgreSQL 存储持久数据，Redis 用于队列、缓存和临时状态。预留对象存储接口，首版部署无需 S3。
 
@@ -49,7 +49,12 @@ flowchart TB
 
 ## 部署与运行
 
-当前 V0.2.5 提供单容器 Docker Compose 部署：Go 服务同时提供静态前端和导入 API，无服务端数据库、队列或持久卷；默认仅映射宿主机回环地址。工程结构保存在浏览器 localStorage 中，数据源及节点修改按工程保存在 IndexedDB 中，不随容器迁移。具体操作见 [安装与部署](../README.md#安装与部署)。下述资源规划与服务拆分适用于后续正式发布版本。
+当前 V0.3.0 提供单容器 Docker Compose 部署：Go 服务提供静态前端、导入 API、发布管理和固定订阅读取接口；Node.js 24 进程通过 server/render.mjs 复用前端转换逻辑。默认仅映射宿主机回环地址的 5173 端口。
+
+- 工程结构与浏览器管理标识保存在 localStorage，数据源和手动修改存放在 IndexedDB。
+- 独立发布以服务端 JSON 文件保存分支快照、读取令牌和最后成功的输出。Compose 将 publications 命名卷挂载到 /data。
+- Go 服务每 15 秒检查调度；用受控来源读取和 Node 转换器更新快照，失败保留上次文件，撤销或更新后旧任务不可回写。
+- 当前无 PostgreSQL、Redis、账号登录及独立 Worker，仅支持单机实例；后续服务拆分按本页目标架构实施。具体操作见 [安装与部署](../README.md#安装与部署)。
 
 初始参照环境为 2 核 CPU、4 GB 内存、40 GB SSD，单个 API 和单个 Worker。前端静态文件可由反向代理直接提供。数据库和队列使用内部网络，持久卷单独管理。Windows 开发环境与 Linux 部署环境共享配置字段，分别配置数据目录和私有参数。
 

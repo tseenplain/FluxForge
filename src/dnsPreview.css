@@ -1,0 +1,118 @@
+.results:has(.dnsView) {
+  flex: 1;
+  background: var(--canvas);
+}
+.dnsBar,
+.dnsBar button,
+.dnsOverview h4,
+.dnsOverview article > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.dnsBar {
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  padding: 7px 22px;
+  border-bottom: 1px solid var(--border);
+  color: var(--sub);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.dnsBar select {
+  max-width: min(100%, 320px);
+  color: var(--text);
+  background: var(--soft);
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+  border-radius: 7px;
+}
+.dnsBar button {
+  margin-left: auto;
+  color: var(--focus);
+  padding: 6px 8px;
+}
+.dnsView svg.lucide {
+  width: 16px;
+  height: 16px;
+  color: var(--focus);
+}
+.dnsOverview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 12px 22px 20px;
+}
+.dnsOverview article {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0 14px;
+}
+.dnsOverview h4 {
+  margin: 0;
+  padding: 11px 0;
+  color: var(--text);
+}
+.dnsOverview h4 b {
+  font-size: 11px;
+  background: var(--soft);
+  padding: 2px 7px;
+  border-radius: 10px;
+  color: var(--sub);
+}
+.dnsOverview article > div {
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.dnsOverview span {
+  color: var(--sub);
+  min-width: 25%;
+  max-width: 52%;
+}
+.dnsOverview code,
+.dnsView pre {
+  user-select: text;
+  color: var(--text);
+}
+.dnsOverview small {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 11px;
+}
+.dnsOverview article p {
+  padding: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dnsView pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+@media (max-width: 760px) {
+  .dnsOverview {
+    grid-template-columns: 1fr;
+    padding: 9px;
+    gap: 9px;
+  }
+  .dnsBar {
+    padding: 6px 10px;
+    position: static;
+  }
+  .dnsBar select {
+    max-width: 100%;
+  }
+}
+@media (max-width: 1240px) {
+  .preview .tabs button:not(.icon) {
+    margin-right: 2px;
+  }
+  .preview .tabs .example {
+    display: none;
+  }
+}

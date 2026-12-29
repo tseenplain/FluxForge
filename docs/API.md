@@ -1,6 +1,12 @@
 # API 设计草案
 
-本页用于前后端对齐，路径和载荷尚未实现。建议管理接口统一以 `/api/v1` 开头，公开订阅读取入口单独处理。后续以经测试的 OpenAPI 文档维护字段、约束和错误码。
+### V0.3.0 已实现 · 2026-12-27 · Codex
+
+- `POST /api/v1/import` 读取远程订阅。
+- `POST /api/v1/publications` 管理独立发布。请求来自允许的站点，使用 JSON 和 `X-FluxForge: local`。每个请求包含浏览器生成的私有管理标识 `owner` 和操作 `action`。列表用 `list`，发布用 `publish` 并传入 workspace、output、snapshot、minutes，更新原订阅时携带 token。刷新用 `refresh`，调整周期用 `schedule`，撤销用 `revoke`，均需 token。minutes 为 0 时关闭定时任务。响应包含 items 与 error，管理列表不返回来源原文。
+- `GET /api/v1/sub/{token}` 返回最近一次成功生成的 YAML 或 JSON 文件，撤销后为 404。
+
+其余章节是后续设计草案。实现见 [Go 服务](../server/publications.go) 与 [转换入口](../server/render.mjs)。
 
 ## 约定
 

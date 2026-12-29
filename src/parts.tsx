@@ -672,6 +672,10 @@ function MemberPicker({
 export function Inspector({ node }: { node: Step }) {
   const incoming = useEditor((s) => s.edges.find((e) => e.target === node.id))
   const source = useRuntime((s) => s.sources.get(node.id))
+  const sources = useRuntime((s) => s.sources)
+  const dnsInputs = node.data.kind === 'dns'
+    ? upstreamInputs(current(),node.id).flatMap(id=>sources.get(id)?.importedDns ?? [])
+    : []
   const { kind } = node.data
   const items = groupItems(node.data)
   const active = useEditor((s) => Math.min(s.groupFocus?.index ?? 0, items.length - 1))
@@ -762,9 +766,9 @@ export function Inspector({ node }: { node: Step }) {
       <label>
         {spec.field}
         <select value={option} onChange={(e) => edit({ option: e.target.value })}>
-          {spec.options.map((o) => (
+          {spec.options.filter(o=>o!=='沿用原配置'||dnsInputs.length||option===o).map((o) => (
             <option key={o} value={o} disabled={kind === 'output' && !formats.includes(o)}>
-              {o}
+              {kind==='dns' && dnsInputs.length && o==='启用' ? '启用（自定义）' : o}
               {kind === 'group' && ['故障转移', '负载均衡'].includes(o) ? '（仅 Mihomo）' : ''}
               {kind === 'output' && !formats.includes(o) ? '（暂未支持）' : ''}
             </option>
@@ -772,7 +776,17 @@ export function Inspector({ node }: { node: Step }) {
         </select>
       </label>
       </>}
-      {['chain','rename','filter','basic','dns'].includes(kind) &&
+      {kind === 'dns' && option==='沿用原配置' && dnsInputs.map((dns,i)=>(
+        <div className="report importedDns" key={i}>
+          <strong>{dns.sing?'Sing-box':'Mihomo'} · 原配置 DNS</strong>
+          <p>与上游节点输入关联。选择「启用（自定义）」可替换 DNS，切回「沿用原配置」可恢复。停用后不再写入此设置。</p>
+          <details>
+            <summary>查看原始 DNS · {Object.keys(dns.config).length} 个字段</summary>
+            <pre>{JSON.stringify(dns.config,null,2)}</pre>
+          </details>
+        </div>
+      ))}
+      {['chain','rename','filter','basic','dns'].includes(kind) && option!=='沿用原配置' &&
         <ProcessingPanel node={node} parent={incoming && results.get(incoming.source)} />}
       {kind === 'rule' && (
         <RulePanel
@@ -1049,6 +1063,7 @@ export function Inspector({ node }: { node: Step }) {
         {result.issue ? '未就绪' : result.after.length + ' 条'}
       </div>
       {result.issue && <p className="problem">{result.issue}</p>}
+      {result.dnsNotes?.map(note=><p key={note}>{note}</p>)}
       {(kind === 'group' || kind === 'output') &&
         result.groups
           .filter((g) => kind === 'output' || g.id === currentGroup)

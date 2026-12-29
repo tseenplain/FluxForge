@@ -1,3 +1,4 @@
+import { dnsOutput, type ImportedDns } from './importedDns.ts'
 import { groupItems, rowId } from './groupLayout.ts'
 import { expression, globalOptions, type Globals } from './options.ts'
 import { arrangeMembers, previewKeys, ranked, sortNames } from './groups.ts'
@@ -15,7 +16,7 @@ import {
   type Profile,
   type RowEdit,
 } from './codec.ts'
-import { continuation, type Graph, type Step } from './model.ts'
+import { continuation, upstreamInputs, type Graph, type Step } from './model.ts'
 import { formatRuleIssue, ruleIssue, type Rule, type RuleProviders } from './rules.ts'
 import { fromDefinition, memberRefs, nodeNames, pickMembers, type Definition } from './groups.ts'
 
@@ -41,6 +42,7 @@ const records = Array.from({ length: 24 }, (_, i) => {
 })
 export type Row = (typeof records)[number] & { dialer?: string }
 export type Result = {
+  dnsNotes?: string[]
   globals?: Globals
   rules: Rule[]
   sourceIds: string[]
@@ -53,6 +55,7 @@ export type Result = {
   sample: boolean
 }
 export type Source = {
+  importedDns?: ImportedDns
   refreshInfo?: string
   providers?: RuleProviders
   mode: string
@@ -68,6 +71,7 @@ export type Sources = Map<string, Source>
 const privateData = new WeakMap<Row, Profile>()
 // 保留规则集的原始来源配置，但不让其中的下载地址出现在预览或持久化草稿里。
 const ruleSources = new WeakMap<Result, RuleProviders>()
+const dnsSources = new WeakMap<Result, ImportedDns[]>()
 const definitions = new WeakMap<Row, Map<string, Definition>>()
 const originalNames = new WeakMap<Row, string>()
 export function registerGroups(rows: Row[], groups: Definition[]) {
@@ -223,7 +227,7 @@ function identity(row: Row) {
   ])
 }
 export function exportFile(result: Result, format: string) {
-  if (result.issue || result.sample || !result.after.length) throw Error('无可导出的真实记录')
+  if (result.issue || result.sample || !result.after.length) throw Error(result.issue || '无可导出的真实记录')
   return serialize(
     result.after.map((row) => privateData.get(row)!),
     format,
@@ -231,7 +235,40 @@ export function exportFile(result: Result, format: string) {
     result.rules,
     ruleSources.get(result),
     result.globals,
+    dnsSources.get(result)?.[0],
   )
+}
+
+// 仅在用户打开 DNS 预览时读取配置。当前单元显示原值，输出分支按实际格式转换。
+export function previewDns(result: Result, format?: string) {
+  const original = dnsSources.get(result)?.[0]
+  const custom = result.globals?.dns
+  const sing = format ? format === formats[1] : !custom && !!original?.sing
+  const notes = format ? (result.dnsNotes ?? []) : [...(original?.omitted ?? [])]
+  const source = custom ? '自定义' : original ? '原配置' : ''
+  let issue = result.issue
+  if (!format && custom && issue === '等待连接') {
+    issue = ''
+    notes.push('当前单元尚未连接，仅预览本单元设置')
+  }
+  const config = (): Record<string, unknown> | undefined => {
+    if (issue) return
+    if (custom) return globalOptions({ dns: custom }, sing).dns as Record<string, unknown>
+    if (!original) return
+    if (!format) return original.config
+    const names = nodeNames(result.after, result.groups, !!result.rules.length)
+    return dnsOutput(
+      original,
+      sing,
+      [...names, ...result.groups.map((g) => g.name)],
+      ruleSources.get(result) ?? {},
+    ).config
+  }
+  try {
+    return { config: config(), sing, source, issue, notes }
+  } catch (error) {
+    return { config: undefined, sing, source, issue: (error as Error).message, notes }
+  }
 }
 // 处理单元只生成当前分支的派生行，编辑和删除仍指向原始输入。
 const originals = new WeakMap<Row, Row>()
@@ -355,6 +392,7 @@ export function simulate(
       n.data.rules,
       n.data.preview,
       n.data.processing,
+      n.data.dnsLinked,
     ])
     const prev = cache.get(n.id)
     if (
@@ -567,6 +605,37 @@ export function simulate(
       }
     }
     if (kind === 'rule' && option === '启用') rules.push(...(n.data.rules ?? []).filter((r) => !r.disabled))
+    // 旧发布快照没有画布卡片，继续沿用当时的 DNS。新工程只在原配置单元所在分支激活。
+    let dns =
+      input?.importedDns && !n.data.dnsLinked
+        ? [input.importedDns]
+        : [...new Set(parents.flatMap((p) => dnsSources.get(p) ?? []))]
+    if (kind === 'dns' && option === '沿用原配置') {
+      dns = upstreamInputs({ nodes, edges }, n.id).flatMap((id) => sources.get(id)?.importedDns ?? [])
+      if (!dns.length) issue ||= '上游没有保留的 DNS 设置，请切换为自定义或停用'
+      delete globals.dns
+    }
+    let dnsNotes: string[] | undefined
+    if (kind === 'output' && dns.length) {
+      if (globals.dns) dnsNotes = ['已启用 DNS 配置单元，原配置的 DNS 已被覆盖']
+      else if (
+        dns.some(
+          (item) =>
+            item.sing !== dns[0].sing || JSON.stringify(item.config) !== JSON.stringify(dns[0].config),
+        )
+      )
+        issue ||= '多路来源的 DNS 配置冲突，请添加 DNS 配置单元统一设置'
+      else {
+        const report = dnsOutput(
+          dns[0],
+          option === formats[1],
+          [...groups.map((g) => g.name), ...nodeNames(after, groups, !!rules.length)],
+          providers,
+        )
+        issue ||= report.issue
+        dnsNotes = report.notes
+      }
+    }
     if (!issue && rules.length && (kind === 'rule' || kind === 'output')) {
       issue = ruleIssue(rules, [...groups.map((g) => g.name), ...nodeNames(after, groups, true)])
     }
@@ -592,6 +661,7 @@ export function simulate(
     }
     if (issue) after = []
     const res = {
+      dnsNotes,
       globals,
       rules,
       before,
@@ -604,6 +674,7 @@ export function simulate(
       ...(issue && kind === 'group' ? { editableGroups: groups } : {}),
     }
     if (Object.keys(providers).length) ruleSources.set(res, providers)
+    if (dns.length) dnsSources.set(res, dns)
     cache.set(n.id, { input, key, parents, result: res })
     memo.set(n.id, res)
     return res

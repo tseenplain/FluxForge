@@ -13,3 +13,4 @@
 !server/
 !server/go.mod
 !server/*.go
+!server/render.mjs

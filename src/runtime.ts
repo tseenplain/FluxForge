@@ -15,8 +15,11 @@ import {
   createProject,
   deleteProject,
   saveWorkspace,
+  upgradeDnsCard,
 } from './editor'
-import { identify, nodeSource, type Plan } from './workflowImport'
+import type { Plan } from './workflowImport'
+import { clean, type ProjectTemplate } from './model'
+import { loadedText, parsedSource, followRelays, type Loaded } from './sourceState'
 import { Invalid, limit, parseSource, subscriptionAddress, type RowEdit } from './codec'
 import {
   simulate,
@@ -27,7 +30,6 @@ import {
   restoreRows,
   project,
   copyRows,
-  type RowChanges,
   type Row,
   type Results,
   type Source,
@@ -37,8 +39,6 @@ import {
 
 let cache: Cache = new Map()
 // 画布不含原始订阅。数据库按工程保存数据源及用户修改。
-type Loaded = { text: string; workflow: boolean; edits: [number, RowEdit][] } & Partial<RowChanges>
-const loadedText = new WeakMap<Source, Loaded>()
 const sessionKey = 'fluxforge.session.inputs.v1'
 type Runtime = {
   sources: Sources
@@ -63,11 +63,11 @@ window.addEventListener('storage', (event) => {
     if (event.key.startsWith('fluxforge.editor.v1')) void persistSources(event.key, new Map())
   }
 })
-export function manageProject(action: 'create' | 'delete', value: string) {
+export function manageProject(action: 'create' | 'delete', value: string,template:ProjectTemplate='simple') {
   if (get().running || [...get().sources.values()].some((source) => source.busy))
     return '请等待当前运行或导入完成'
   try {
-    if (action === 'create') createProject(value)
+    if (action === 'create') createProject(value,template)
     else {
       deleteProject(value)
       inactive.delete(value)
@@ -89,7 +89,7 @@ export function importWorkflow(plan: Plan, text: string) {
   if (plan.skipped || get().running || [...get().sources.values()].some((s) => s.busy)) return false
   const id = newWorkspaceId()
   if (plan.source) {
-    loadedText.set(plan.source, { text, workflow: true, edits: [] })
+    loadedText.set(plan.source, { text, workflow: true, edits: [], importedDns:plan.source.importedDns })
     inactive.set(id, new Map([['input', plan.source]]))
   }
   openWorkspace(id, plan.draft)
@@ -143,16 +143,26 @@ export function decodeInputAddress(id: string, raw: string, announce = true) {
     return ''
   }
 }
-function parsedSource(mode: string, raw: string, text: string, workflow = false): Source {
-  if (workflow) {
-    const plan = identify(text, mode, raw)
-    if (!plan.source || plan.skipped) throw new Invalid(plan.skipped || '请导入节点配置')
-    loadedText.set(plan.source, { text, workflow: true, edits: [] })
-    return plan.source
-  }
-  const source = nodeSource(text, mode, raw)
-  loadedText.set(source, { text, workflow: false, edits: [] })
-  return source
+// 仅发布当前输出实际依赖的分支，排除其他订阅和未连接单元。
+export function publicationSnapshot(output: string) {
+  const state = current()
+  const ids = new Set([output])
+  for (const id of ids) for (const edge of state.edges) if (edge.target === id) ids.add(edge.source)
+  const graph = clean({
+    nodes: state.nodes.filter((n) => ids.has(n.id)),
+    edges: state.edges.filter((e) => ids.has(e.target)),
+  })
+  const inputs = graph.nodes
+    .filter((n) => n.data.kind === 'input')
+    .map((n) => {
+      const source = get().sources.get(n.id)
+      const data = source && loadedText.get(source)
+      if (!source || !data || source.busy || !source.rows) throw Error('请先完成真实数据源导入')
+      return { id: n.id, mode: source.mode, raw: source.raw === data.text ? undefined : source.raw, ...data }
+    })
+  const result = get().results.get(output)
+  if (get().running || !result || result.issue || result.sample) throw Error('请先运行工作流并检查输出')
+  return { output, graph: { ...graph, title: state.title }, inputs }
 }
 
 type SavedInput = Partial<Loaded> & {
@@ -235,6 +245,8 @@ export async function restoreProjects() {
           continue
         }
         const base = parsedSource(mode, raw, text ?? raw, workflow)
+        base.importedDns = entry.importedDns
+        if (entry.importedDns) upgradeDnsCard(workspace,id)
         // 旧会话以当时的显示名称排序，迁移后保留原排序键。
         const previous = new Map(entry.edits)
         const legacyNames =
@@ -245,6 +257,7 @@ export async function restoreProjects() {
             : undefined
         const metadata: Loaded = {
           ...loadedText.get(base)!,
+          importedDns:entry.importedDns,
           edits: entry.edits ?? [],
           kept: entry.kept,
           added: entry.added,
@@ -463,36 +476,7 @@ export async function readInput(mode: string, raw: string, file?: File, signal?:
   }
   return text
 }
-// 另一输入的手动中转可指向本次刷新的节点。只跟随原来唯一且已确认匹配的目标。
-function followRelays(sources: Sources, id: string, renames: Map<string, string>) {
-  for (const [key, source] of sources) {
-    if (key === id) continue
-    for (const row of source.rows ?? []) renames.delete(row.name)
-  }
-  for (const [key, source] of sources) {
-    const loaded = loadedText.get(source)
-    if (key === id || !loaded || !source.rows || source.busy) continue
-    const edits = new Map(loaded.edits)
-    const rows = [...source.rows]
-    let changed = false
-    rows.forEach((row, i) => {
-      if (!row.dialer || row.dialer === 'DIRECT') return
-      const dialer = renames.get(row.dialer)
-      if (!dialer || dialer === row.dialer) return
-      const patch = edits.get(i)
-      if (!patch?.fields?.includes('dialer')) return
-      const updated = { ...patch, dialer }
-      rows[i] = modifyRow(row, updated)
-      edits.set(i, updated)
-      changed = true
-    })
-    if (changed) {
-      const next = { ...source, rows }
-      loadedText.set(next, { ...loaded, edits: [...edits] })
-      sources.set(key, next)
-    }
-  }
-}
+// 手动和定时刷新共用同一套解析及中转匹配逻辑。
 export async function loadSource(id: string, file?: File) {
   const mode = current().nodes.find((n) => n.id === id)?.data.option
   if (!mode || mode.startsWith('示例')) return
@@ -589,7 +573,7 @@ export function outputName(format: string) {
 export function download(id: string) {
   const node = current().nodes.find((n) => n.id === id && n.data.kind === 'output')
   const result = get().results.get(id)
-  if (!node || !result || result.issue) return current().show('请先完成工作流运行')
+  if (!node || !result || result.issue) return current().show(result?.issue || '请先完成工作流运行')
   if (result.sample) return current().show('请点击节点输入，导入真实节点后下载')
   const sing = node.data.option === 'Sing-box'
   const file = exportFile(result, node.data.option)
@@ -599,5 +583,5 @@ export function download(id: string) {
   a.download = outputName(node.data.option)
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
-  current().show('已生成 ' + result.after.length + ' 条配置，请妥善保管文件')
+  current().show(result.dnsNotes?.length ? result.dnsNotes.join('；') : '已生成 ' + result.after.length + ' 条配置，请妥善保管文件')
 }

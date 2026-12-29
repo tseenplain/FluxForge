@@ -7,3 +7,5 @@ dist/
 *.log
 server/*.exe
 .go-cache/
+# Optional local publication data (contains subscription credentials).
+publications/

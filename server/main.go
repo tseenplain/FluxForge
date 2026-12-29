@@ -370,7 +370,23 @@ func main() {
 			log.Fatal("FLUXFORGE_WEB_ROOT must contain a built index.html")
 		}
 	}
-	server := &http.Server{Addr: addr, Handler: newRouter(origins, webRoot), ReadTimeout: 5 * time.Second, WriteTimeout: 16 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
+	dir := os.Getenv("FLUXFORGE_DATA_DIR")
+	if dir == "" {
+		root, err := os.UserConfigDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		dir = filepath.Join(root, "FluxForge", "publications")
+	}
+	publications, err := openPublications(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	router := http.NewServeMux()
+	publications.routes(router, origins)
+	router.Handle("/", newRouter(origins, webRoot))
+	go publications.run()
+	server := &http.Server{Addr: addr, Handler: router, ReadTimeout: 20 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
 	log.Println("FluxForge listening on", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

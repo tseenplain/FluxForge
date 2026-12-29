@@ -33,7 +33,7 @@ export const catalog = {
   },
   rename: { name: '节点重命名', color: '#8660cb', field: '批量重命名', options: ['启用', '停用'] },
   chain: { name: '链式代理', color: '#168290', field: '中转操作', options: ['设置中转', '清除中转', '停用'] },
-  dns: { name: 'DNS 配置', color: '#336fce', field: 'DNS 解析', options: ['启用', '停用'] },
+  dns: { name: 'DNS 配置', color: '#336fce', field: 'DNS 解析', options: ['启用', '沿用原配置', '停用'] },
   basic: { name: '基础配置', color: '#586780', field: '客户端设置', options: ['启用', '停用'] },
   group: { name: '代理组', color: '#087f96', field: '组策略', options: [...strategies] as string[] },
   rule: { name: '规则', color: '#bf6925', field: '分流规则', options: ['启用', '停用'] },
@@ -46,6 +46,7 @@ export const catalog = {
 }
 export type Kind = keyof typeof catalog
 export type Data = {
+  dnsLinked?: boolean
   processing?: Processing
   preview?: PreviewLayout[]
   kind: Kind
@@ -118,7 +119,9 @@ export function groupOffset({ nodes, edges }: Graph, target: string) {
   }
 }
 export function nextListName(nodes: Step[]) {
-  const used = new Set(nodes.filter((n) => n.data.kind === 'group').map((n) => n.data.listName ?? '代理组列表'))
+  const used = new Set(
+    nodes.filter((n) => n.data.kind === 'group').map((n) => n.data.listName ?? '代理组列表'),
+  )
   let i = 1
   const label = () => '代理组列表' + (i === 1 ? '' : i)
   while (used.has(label())) i++
@@ -133,10 +136,98 @@ export function initial(): Draft {
     edges: [link('input', 'dedupe'), link('dedupe', 'output')],
   }
 }
+export type ProjectTemplate = 'simple' | 'advanced' | 'empty'
+
+export function exampleProject(template: ProjectTemplate): Draft {
+  if (template === 'simple') return initial()
+  if (template === 'empty') return { title: '空白工程', nodes: [], edges: [] }
+  const at = (column: number, y = 0) => ({ x: column * 330, y })
+  const a = step('input', 'input', at(0, -118))
+  const b = step('input', 'input-b', at(0, 118))
+  a.data.name = '节点输入 A'
+  b.data.name = '节点输入 B'
+  b.data.option = '示例订阅 B'
+  const group = step('group', 'group', at(2, -listOffset(2)))
+  group.data.listName = '代理组列表'
+  Object.assign(
+    group.data,
+    groupPatch([
+      {
+        name: '亚洲优选',
+        option: '自动测速',
+        group: { ...defaults, scope: '名称匹配', keywords: '香港,日本,新加坡' },
+      },
+      { name: '节点选择', option: '手动选择', group: { ...defaults, scope: '上游组和节点' } },
+    ]),
+  )
+  const rule = step('rule', 'rule', at(3))
+  rule.data.rules = [
+    { type: 'DOMAIN-SUFFIX', value: 'example.com', target: '亚洲优选' },
+    { type: 'IP-CIDR', value: '192.168.0.0/16', target: 'DIRECT' },
+    { type: 'MATCH', value: '', target: '节点选择' },
+  ]
+  const dns = step('dns', 'dns', at(4))
+  dns.data.processing = { servers: '1.1.1.1\n8.8.8.8', ipv6: false }
+  const mihomo = step('output', 'output', at(5, -118))
+  const sing = step('output', 'sing-box', at(5, 118))
+  mihomo.data.name = 'Mihomo 输出'
+  sing.data.name = 'Sing-box 输出'
+  sing.data.option = 'Sing-box'
+  return {
+    title: '高级配置',
+    nodes: [a, b, step('dedupe', 'dedupe', at(1)), group, rule, dns, mihomo, sing],
+    edges: [
+      link(a.id, 'dedupe'),
+      link(b.id, 'dedupe'),
+      link('dedupe', group.id),
+      link(group.id, rule.id),
+      link(rule.id, dns.id),
+      link(dns.id, mihomo.id),
+      link(dns.id, sing.id),
+    ],
+  }
+}
+
+// 仅记录已建立关联，避免用户删除卡片后，下次打开又把它补回。DNS 内容仍留在数据源中。
+export function attachImportedDns(draft: Draft, inputId: string): Draft {
+  const input = draft.nodes.find((n) => n.id === inputId && n.data.kind === 'input')
+  if (!input || input.data.dnsLinked) return draft
+  let id = 'dns'
+  for (let i = 2; draft.nodes.some((n) => n.id === id); i++) id = 'dns-' + i
+  const dx = width + gap
+  const dns = step('dns', id, { x: input.position.x + dx, y: input.position.y })
+  dns.data.option = '沿用原配置'
+  const nodes = draft.nodes.flatMap((n) => {
+    if (n === input) return [{ ...input, data: { ...input.data, dnsLinked: true } }, dns]
+    if (n.position.x > input.position.x) return [{ ...n, position: { ...n.position, x: n.position.x + dx } }]
+    return [n]
+  })
+  const edges = draft.edges.map((e) => (e.source === inputId ? link(id, e.target) : e))
+  return { title: draft.title, nodes, edges: [link(inputId, id), ...edges] }
+}
+
 export function clean(graph: Graph): Graph {
   return {
     nodes: graph.nodes.map(
-      ({ id, position, data: { kind, name, option, collapsed, group, moreGroups, listName, listOrderEdited, emptyGroupList, rules, preview, processing } }) => ({
+      ({
+        id,
+        position,
+        data: {
+          kind,
+          name,
+          option,
+          collapsed,
+          group,
+          moreGroups,
+          listName,
+          listOrderEdited,
+          emptyGroupList,
+          rules,
+          preview,
+          processing,
+          dnsLinked,
+        },
+      }) => ({
         id,
         type: 'step',
         position: { x: position.x, y: position.y },
@@ -145,6 +236,7 @@ export function clean(graph: Graph): Graph {
           name,
           option,
           collapsed: !!collapsed,
+          ...(kind === 'input' && dnsLinked ? { dnsLinked: true } : {}),
           ...(processing ? { processing: { ...processing } } : {}),
           ...(preview?.length ? { preview } : {}),
           ...(kind === 'rule'
@@ -200,7 +292,12 @@ export function connectionError(
   const b = nodes.find((n) => n.id === target)
   if (!a || !b || a.data.kind === 'output' || b.data.kind === 'input') return '请选择有效的输入和输出端口'
   if (sourceHandle || targetHandle) {
-    if (sourceHandle !== groupNext || targetHandle !== groupPrevious || a.data.kind !== 'group' || b.data.kind !== 'group')
+    if (
+      sourceHandle !== groupNext ||
+      targetHandle !== groupPrevious ||
+      a.data.kind !== 'group' ||
+      b.data.kind !== 'group'
+    )
       return '承接端口仅用于连接两个代理组列表的下端与上端'
     if (edges.some((e) => continuation(e) && (e.source === source || e.target === target)))
       return '代理组列表的承接端口只能连接一路'
@@ -231,11 +328,16 @@ export function restore(raw: string): Draft {
       (kind === 'rule' && !validRules(node.data.rules)) ||
       (kind === 'group' && !validSettings(node.data.group!)) ||
       (node.data.emptyGroupList !== undefined &&
-        (kind !== 'group' || typeof node.data.emptyGroupList !== 'boolean' ||
+        (kind !== 'group' ||
+          typeof node.data.emptyGroupList !== 'boolean' ||
           (node.data.emptyGroupList && !!node.data.moreGroups?.length))) ||
-      (node.data.listOrderEdited !== undefined && (kind !== 'group' || typeof node.data.listOrderEdited !== 'boolean')) ||
+      (node.data.listOrderEdited !== undefined &&
+        (kind !== 'group' || typeof node.data.listOrderEdited !== 'boolean')) ||
       (node.data.listName !== undefined &&
-        (kind !== 'group' || typeof node.data.listName !== 'string' || !node.data.listName.trim() || node.data.listName.length > 128)) ||
+        (kind !== 'group' ||
+          typeof node.data.listName !== 'string' ||
+          !node.data.listName.trim() ||
+          node.data.listName.length > 128)) ||
       (node.data.moreGroups !== undefined &&
         (kind !== 'group' ||
           !Array.isArray(node.data.moreGroups) ||
@@ -284,18 +386,32 @@ export function combineGroups(graph: Graph): Graph {
   const parent = (n: Step) => byId.get(incoming.get(n.id) ?? '')
   const canJoin = (n?: Step) =>
     n?.data.kind === 'group' &&
-    !n.data.listName && !n.data.emptyGroupList &&
+    !n.data.listName &&
+    !n.data.emptyGroupList &&
     outgoing.get(n.id)?.length === 1 &&
     !edges.some((e) => e.source === n.id && continuation(e))
   const replacements = new Map<string, Step>(),
     owners = new Map<string, string>()
   for (const first of nodes) {
-    if (first.data.kind !== 'group' || first.data.listName || first.data.emptyGroupList || canJoin(parent(first)) || edges.some((e) => e.target === first.id && continuation(e))) continue
+    if (
+      first.data.kind !== 'group' ||
+      first.data.listName ||
+      first.data.emptyGroupList ||
+      canJoin(parent(first)) ||
+      edges.some((e) => e.target === first.id && continuation(e))
+    )
+      continue
     let last = first
     const items = groupItems(first.data)
     while (canJoin(last)) {
       const child = byId.get(outgoing.get(last.id)![0])
-      if (child?.data.kind !== 'group' || child.data.listName || child.data.emptyGroupList || parent(child) !== last) break
+      if (
+        child?.data.kind !== 'group' ||
+        child.data.listName ||
+        child.data.emptyGroupList ||
+        parent(child) !== last
+      )
+        break
       items.push(...groupItems(child.data))
       owners.set(child.id, first.id)
       last = child

@@ -7,14 +7,18 @@ services:
     environment:
       FLUXFORGE_ALLOWED_ORIGINS: "${FLUXFORGE_ALLOWED_ORIGINS:-http://127.0.0.1:${FLUXFORGE_PORT:-5173},http://localhost:${FLUXFORGE_PORT:-5173}}"
     restart: unless-stopped
+    volumes:
+      - publications:/data
     read_only: true
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:5173/healthz"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/healthz').then(r=>process.exit(r.ok?0:1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+volumes:
+  publications:

@@ -1,0 +1,137 @@
+.workflowImport.publications {
+  width: min(680px, 95vw);
+}
+.publications fieldset {
+  padding: 0;
+  min-width: 0;
+  border: none;
+  margin: 0;
+}
+.pubLine,
+.pubForm {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.pubLine > h2 {
+  flex: 1;
+}
+.pubLine > svg {
+  color: var(--focus);
+}
+.pubLine > strong {
+  flex: 1;
+}
+.pubLine button {
+  gap: 5px;
+  flex: none;
+  padding: 7px;
+  color: var(--sub);
+}
+.pubLine button:hover {
+  color: var(--focus);
+}
+.pubLine button.danger {
+  color: #db4444;
+  margin-left: auto;
+}
+.publications .pubLine input {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  font:
+    12px Consolas,
+    monospace;
+}
+.pubForm {
+  align-items: flex-end;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.pubForm label:first-child {
+  flex: 1;
+  min-width: 160px;
+}
+.pubForm label {
+  overflow-wrap: anywhere;
+}
+.publications select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  color: var(--text);
+  height: 38px;
+}
+.pubForm select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.pubForm .action {
+  height: 38px;
+}
+.publications fieldset > .pubLine {
+  border-top: 1px solid var(--border);
+  margin-top: 15px;
+  padding-top: 10px;
+}
+.publications article {
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.publications article.current {
+  border-color: var(--orange);
+}
+.publications article .pubLine {
+  margin-top: 8px;
+}
+.publications .pubActions {
+  flex-wrap: wrap;
+}
+.pubQr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+.pubQr svg {
+  flex: none;
+}
+.publications [role='status'] {
+  color: var(--focus);
+}
+@media (max-width: 1220px) {
+  header .saved {
+    display: none;
+  }
+}
+@media (max-width: 1010px) {
+  header .importFlow span {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .pubLine,
+  .pubForm {
+    gap: 4px;
+  }
+  .pubForm label:first-child {
+    min-width: 100%;
+  }
+  .pubForm label:nth-child(2) {
+    flex: 1;
+  }
+  .publications article {
+    padding: 10px;
+  }
+  .pubLine button {
+    padding: 5px;
+  }
+  .pubQr {
+    flex-direction: column;
+  }
+}

@@ -155,7 +155,8 @@ export function refreshRows(old: Source, saved: Snapshot, fresh: Source, text: s
   }
   return {
     renames,
-    source: restoreRows(fresh, changes),
+    // 订阅刷新只更新节点，不用远端新内容覆盖用户选择保留的原始 DNS。
+    source: restoreRows({ ...fresh, importedDns:old.importedDns }, changes),
     changes,
     summary:
       '匹配 ' +

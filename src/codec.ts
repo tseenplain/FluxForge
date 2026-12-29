@@ -1,5 +1,6 @@
 import { parseDocument, isScalar, stringify } from 'yaml'
 import { globalOptions, type Globals } from './options.ts'
+import { dnsOutput, type ImportedDns } from './importedDns.ts'
 import { encodeGroups, groupIssue, nodeNames, type Group } from './groups.ts'
 import {
   formatRuleIssue,
@@ -86,7 +87,12 @@ export function subscriptionAddress(raw: string): string {
     if (!/^https?:\/\/\S+$/i.test(value) || value.length > 8000) return false
     try {
       const url = new URL(value)
-      return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.hostname && !url.username && !url.password
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        !!url.hostname &&
+        !url.username &&
+        !url.password
+      )
     } catch {
       return false
     }
@@ -97,7 +103,9 @@ export function subscriptionAddress(raw: string): string {
     try {
       const decoded = decode64(value).trim()
       if (isURL(decoded)) return decoded
-    } catch { /* show one clear URL error */ }
+    } catch {
+      /* show one clear URL error */
+    }
   }
   fail('请输入有效的 HTTP 或 HTTPS 订阅地址，或其 Base64 编码')
 }
@@ -524,6 +532,7 @@ function parseLink(line: string): Profile {
 }
 
 export type SourceInfo = {
+  dns?: unknown
   routing?: unknown
   providers?: RuleProviders
   format: string
@@ -575,6 +584,7 @@ export function parseSource(
     sing = !!doc.outbounds
     info.format = formats[sing ? 1 : 0]
     info.routing = sing ? doc.route : doc.rules
+    info.dns = doc.dns
     const providers = doc['rule-providers']
     if (!sing && providers && typeof providers === 'object' && !Array.isArray(providers))
       info.providers = Object.fromEntries(
@@ -582,7 +592,9 @@ export function parseSource(
       )
     info.extra = Object.keys(doc).some(
       (k) =>
-        !['proxies', 'proxy-groups', 'outbounds', 'rule-providers', sing ? 'route' : 'rules'].includes(k),
+        !['proxies', 'proxy-groups', 'outbounds', 'rule-providers', 'dns', sing ? 'route' : 'rules'].includes(
+          k,
+        ),
     )
     if (Array.isArray(doc['proxy-groups'])) info.groups = doc['proxy-groups']
     else if (describe && doc['proxy-groups'] !== undefined) fail('proxy-groups 应为列表')
@@ -685,7 +697,12 @@ export function resolveDialers(profiles: Profile[], groups: Group[], names = nod
 
 // 剪贴板只携带选中的节点，保留中转名称，目标可以位于同一工程的其他输入中。
 export function clipboardItems(profiles: Profile[]) {
-  return encodeItems(profiles, formats[0], profiles.map((p) => p.name), profiles.map((p) => p.dialer))
+  return encodeItems(
+    profiles,
+    formats[0],
+    profiles.map((p) => p.name),
+    profiles.map((p) => p.dialer),
+  )
 }
 
 export function serialize(
@@ -695,6 +712,7 @@ export function serialize(
   rules: Rule[] = [],
   providers: RuleProviders = {},
   globals: Globals = {},
+  importedDns?: ImportedDns,
 ) {
   const sing = format === formats[1]
   const settings = globalOptions(globals, sing)
@@ -703,10 +721,17 @@ export function serialize(
   if (problem) fail(problem)
   const active = rules.filter((r) => !r.disabled)
   const names = nodeNames(profiles, groups, !!active.length)
+  const dns =
+    importedDns && !globals.dns
+      ? dnsOutput(importedDns, sing, [...names, ...groups.map((g) => g.name)], providers)
+      : undefined
+  if (dns?.issue) fail(dns.issue)
+  if (dns?.config) settings.dns = dns.config
   const routingError =
     ruleIssue(active, [...groups.map((g) => g.name), ...names]) || formatRuleIssue(active, sing, providers)
   if (routingError) fail(routingError)
   const usedSets = new Set(active.flatMap(referencedSets))
+  dns?.sets.forEach((name) => usedSets.add(name))
   const dialers = resolveDialers(profiles, groups, names)
   const items = encodeItems(profiles, format, names, dialers)
   const encoded = encodeGroups(groups, names, sing)
@@ -716,7 +741,8 @@ export function serialize(
           ...settings,
           outbounds: [
             ...items,
-            ...(groups.some((g) => g.children.includes('DIRECT')) ||
+            ...(dns?.direct ||
+            groups.some((g) => g.children.includes('DIRECT')) ||
             dialers.includes('DIRECT') ||
             active.some((r) => r.target === 'DIRECT')
               ? [{ type: 'direct', tag: 'DIRECT' }]

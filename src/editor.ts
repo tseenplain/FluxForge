@@ -82,7 +82,7 @@ type Editor = Graph & {
   appendGroup: (id: string) => void
   appendGroupList: (id: string) => void
   moveGroup: (id: string, from: number, to: number, target?: string) => void
-  add: (kind: Kind, position?: XYPosition, processing?: Data['processing']) => void
+  add: (kind: Kind, position?: XYPosition, processing?: Data['processing'], flow?:Data['flow']) => void
   copy: () => void
   paste: () => void
   remove: () => void
@@ -250,7 +250,7 @@ export const useEditor = create<Editor>((set, get) => ({
     })
     focusGroup(target, index)
   },
-  add: (kind, position, processing) => {
+  add: (kind, position, processing, flow) => {
     const s = get()
     let nodes = s.nodes.map(unselect),
       edges = s.edges.map(unselect)
@@ -259,7 +259,7 @@ export const useEditor = create<Editor>((set, get) => ({
     const output = outputs.find((n) => n.selected) ?? (outputs.length === 1 ? outputs[0] : undefined)
     const between =
       edges.find((e) => e.id === s.insert) ??
-      (['rule','rename','chain','dns','basic'].includes(kind) && !position && output ? edges.find((e) => e.target === output.id) : undefined)
+      (['rule','rename','chain','dns','basic','condition','subflow'].includes(kind) && !position && output ? edges.find((e) => e.target === output.id) : undefined)
     const from = nodes.find((n) => n.id === between?.source)
     const to = nodes.find((n) => n.id === between?.target)
     const id = genId()
@@ -308,6 +308,7 @@ export const useEditor = create<Editor>((set, get) => ({
       p.y += 214
     const added = step(kind, id, p)
     if (processing) added.data.processing = processing
+    if (flow) added.data.flow=flow
     const count = nodes.filter((n) => n.data.kind === kind).length
     if (count) added.data.name += ' ' + (count + 1)
     if (kind === 'group') {
@@ -325,7 +326,7 @@ export const useEditor = create<Editor>((set, get) => ({
       library: false,
       insert: undefined,
       fit: s.fit + 1,
-      inspect: ['group','rule','rename','chain','dns','basic'].includes(kind) ? id : undefined,
+      inspect: ['group','rule','rename','chain','dns','basic','condition','subflow'].includes(kind) ? id : undefined,
     })
   },
   copy: () => {

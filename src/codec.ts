@@ -1,5 +1,5 @@
 import { parseDocument, isScalar, stringify } from 'yaml'
-import { globalOptions, type Globals } from './options.ts'
+import { extensionFields, globalOptions, type Globals } from './options.ts'
 import { dnsOutput, type ImportedDns } from './importedDns.ts'
 import { encodeGroups, groupIssue, nodeNames, type Group } from './groups.ts'
 import {
@@ -713,9 +713,10 @@ export function serialize(
   providers: RuleProviders = {},
   globals: Globals = {},
   importedDns?: ImportedDns,
+  extensions?: Record<string, unknown>,
 ) {
   const sing = format === formats[1]
-  const settings = globalOptions(globals, sing)
+  const settings = { ...extensionFields(extensions, format), ...globalOptions(globals, sing) }
   if (!formats.includes(format) || !profiles.length) fail('当前格式或结果无法导出')
   const problem = groupIssue(groups, profiles.length, sing)
   if (problem) fail(problem)

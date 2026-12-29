@@ -35,6 +35,13 @@ export const catalog = {
   chain: { name: '链式代理', color: '#168290', field: '中转操作', options: ['设置中转', '清除中转', '停用'] },
   dns: { name: 'DNS 配置', color: '#336fce', field: 'DNS 解析', options: ['启用', '沿用原配置', '停用'] },
   basic: { name: '基础配置', color: '#586780', field: '客户端设置', options: ['启用', '停用'] },
+  condition: { name: '条件分支', color: '#99732b', field: '保留条件', options: ['匹配', '不匹配', '停用'] },
+  subflow: {
+    name: '子工作流',
+    color: '#6a57c3',
+    field: '版本策略',
+    options: ['固定版本', '跟随最新', '停用'],
+  },
   group: { name: '代理组', color: '#087f96', field: '组策略', options: [...strategies] as string[] },
   rule: { name: '规则', color: '#bf6925', field: '分流规则', options: ['启用', '停用'] },
   output: {
@@ -45,7 +52,10 @@ export const catalog = {
   },
 }
 export type Kind = keyof typeof catalog
+export type FlowRef = { id: string; version: number; draft: Draft }
 export type Data = {
+  flow?: FlowRef
+  extensions?: Record<string, unknown>
   dnsLinked?: boolean
   processing?: Processing
   preview?: PreviewLayout[]
@@ -226,6 +236,8 @@ export function clean(graph: Graph): Graph {
           preview,
           processing,
           dnsLinked,
+          flow,
+          extensions,
         },
       }) => ({
         id,
@@ -236,13 +248,16 @@ export function clean(graph: Graph): Graph {
           name,
           option,
           collapsed: !!collapsed,
+          ...(kind === 'subflow' && flow ? { flow } : {}),
+          ...(kind === 'output' && extensions ? { extensions } : {}),
           ...(kind === 'input' && dnsLinked ? { dnsLinked: true } : {}),
           ...(processing ? { processing: { ...processing } } : {}),
           ...(preview?.length ? { preview } : {}),
           ...(kind === 'rule'
             ? {
-                rules: (rules ?? []).map(({ type, value, target, disabled, noResolve }) => ({
+                rules: (rules ?? []).map(({ type, value, target, disabled, noResolve, remote }) => ({
                   type,
+                  ...(remote && type === 'RULE-SET' ? { remote } : {}),
                   value,
                   target,
                   ...(disabled && { disabled }),
@@ -313,13 +328,35 @@ export function connectionError(
   return ''
 }
 
-export function restore(raw: string): Draft {
+export function restore(raw: string, path: string[] = []): Draft {
   const draft: Draft = JSON.parse(raw)
   const ids = new Set<string>()
   if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges) || typeof draft.title !== 'string')
     throw Error()
   for (const node of draft.nodes) {
     const { kind, option, name } = node.data
+    if (node.data.flow) {
+      const ref = node.data.flow
+      if (
+        kind !== 'subflow' ||
+        typeof ref.id !== 'string' ||
+        !ref.id ||
+        !Number.isInteger(ref.version) ||
+        ref.version < 1
+      )
+        throw Error('子工作流引用无效')
+      if (path.includes(ref.id)) throw Error('子工作流循环引用 · ' + [...path, ref.id].join(' → '))
+      if (path.length >= 10) throw Error('子工作流最多嵌套 10 层')
+      ref.draft = restore(JSON.stringify(ref.draft), [...path, ref.id])
+    }
+    if (
+      node.data.extensions !== undefined &&
+      (kind !== 'output' ||
+        !node.data.extensions ||
+        typeof node.data.extensions !== 'object' ||
+        Array.isArray(node.data.extensions))
+    )
+      throw Error('输出模板须为对象')
     if (
       !Object.hasOwn(catalog, kind) ||
       (node.data.processing !== undefined && !validProcessing(node.data.processing)) ||
@@ -356,7 +393,8 @@ export function restore(raw: string): Draft {
   }
   const checked: Graph = { nodes: draft.nodes, edges: [] }
   for (const e of draft.edges) {
-    if (connectionError(checked, e.source, e.target, e.sourceHandle, e.targetHandle)) throw Error()
+    const problem = connectionError(checked, e.source, e.target, e.sourceHandle, e.targetHandle)
+    if (problem) throw Error(problem + ' · ' + e.source + ' → ' + e.target)
     checked.edges.push(e)
   }
   const v = draft.viewport

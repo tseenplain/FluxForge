@@ -31,6 +31,7 @@ import {
   FileInput,
   ChevronDown,
   Workflow,
+  BookOpen,
   Rss,
   Trash2,
   X,
@@ -48,6 +49,8 @@ import { current, dismiss, inspectNode, select, projectList, update, useEditor }
 import { Card, IconButton, Inspector, Library, Menu, openMenu, PreviewContext, Wire, StepList } from './parts'
 import { Preview } from './Preview'
 import { Publications } from './Publications'
+import { TemplateHub } from './TemplateHub'
+import './ecosystem.css'
 
 const nodeTypes = { step: Card },
   edgeTypes = { wire: Wire }
@@ -353,6 +356,15 @@ function App() {
           <span className="flex" />
           <button
             className="action importFlow"
+            title="模板与规则"
+            aria-label="模板与规则"
+            onClick={() => setPopup('hub')}
+          >
+            <BookOpen />
+            <span>模板与规则</span>
+          </button>
+          <button
+            className="action importFlow"
             aria-label="导入工作流"
             title="导入工作流"
             disabled={running}
@@ -537,6 +549,7 @@ function App() {
         </div>
         <Preview key={s.workspace} />
         {popup === 'import' && <WorkflowImport close={() => setPopup('')} />}
+        {popup === 'hub' && <TemplateHub close={() => setPopup('')} />}
         {popup === 'subscriptions' && <Publications close={() => setPopup('')} />}
         {projectAction && <ProjectDialog request={projectAction} close={() => setProjectAction(undefined)} />}
         <Menu />
@@ -563,7 +576,7 @@ function App() {
               <p>Ctrl + C / V 复制粘贴 · Ctrl + Z / Y 撤销重做</p>
               <p>Delete 删除 · Esc 关闭面板</p>
               <p>
-                V0.3 支持文本、文件与 HTTP / HTTPS
+                V0.4 支持模板、规则库、子工作流及文本、文件与 HTTP / HTTPS
                 订阅导入。点击输入切换来源，点击输出选择下载格式。工程及真实输入保存在当前浏览器，删除工程会清除对应数据。
               </p>
             </section>

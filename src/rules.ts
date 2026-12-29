@@ -19,6 +19,7 @@ export const ruleTypes = [
   'MATCH',
 ] as const
 export type Rule = {
+  remote?: { url: string; behavior: 'domain' | 'ipcidr' | 'classical'; interval: number }
   type: (typeof ruleTypes)[number]
   value: string
   target: string
@@ -47,6 +48,15 @@ export function validRules(value: unknown): value is Rule[] {
       (r) =>
         r &&
         ruleTypes.includes(r.type) &&
+        (r.remote === undefined ||
+          (r.type === 'RULE-SET' &&
+            r.remote &&
+            typeof r.remote.url === 'string' &&
+            /^https?:\/\/[^\s]+$/.test(r.remote.url) &&
+            ['domain', 'ipcidr', 'classical'].includes(r.remote.behavior) &&
+            Number.isInteger(r.remote.interval) &&
+            r.remote.interval >= 60 &&
+            r.remote.interval <= 604800)) &&
         typeof r.value === 'string' &&
         r.value.length <= 4096 &&
         typeof r.target === 'string' &&

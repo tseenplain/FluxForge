@@ -6,7 +6,7 @@
 - `POST /api/v1/publications` 管理独立发布。请求来自允许的站点，使用 JSON 和 `X-FluxForge: local`。每个请求包含浏览器生成的私有管理标识 `owner` 和操作 `action`。列表用 `list`，发布用 `publish` 并传入 workspace、output、snapshot、minutes，更新原订阅时携带 token。刷新用 `refresh`，调整周期用 `schedule`，撤销用 `revoke`，均需 token。minutes 为 0 时关闭定时任务。响应包含 items 与 error，管理列表不返回来源原文。
 - `GET /api/v1/sub/{token}` 返回最近一次成功生成的 YAML 或 JSON 文件，撤销后为 404。
 
-其余章节是后续设计草案。实现见 [Go 服务](../server/publications.go) 与 [转换入口](../server/render.mjs)。
+V0.4.0 远程模板与在线规则条目读取复用 POST /api/v1/import，不新增账号或模板管理服务接口；个人模板及版本历史由当前浏览器保存，已发布子工作流依赖仍内嵌在发布快照中。其余章节是后续设计草案。实现见 [Go 服务](../server/publications.go) 与 [转换入口](../server/render.mjs)。
 
 ## 约定
 

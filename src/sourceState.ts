@@ -9,14 +9,20 @@ export type Loaded = {
   importedDns?: Source['importedDns']
 } & Partial<RowChanges>
 export const loadedText = new WeakMap<Source, Loaded>()
-export function parsedSource(mode: string, raw: string, text: string, workflow = false): Source {
+export function parsedSource(
+  mode: string,
+  raw: string,
+  text: string,
+  workflow = false,
+  keepDns = false,
+): Source {
   let source: Source
   if (workflow) {
-    const plan = identify(text, mode, raw)
+    const plan = identify(text, mode, raw, false, keepDns)
     if (!plan.source || plan.skipped) throw new Invalid(plan.skipped || '请导入节点配置')
     source = plan.source
   } else source = nodeSource(text, mode, raw)
-  loadedText.set(source, { text, workflow, edits: [] })
+  loadedText.set(source, { text, workflow, edits: [], importedDns: source.importedDns })
   return source
 }
 // 另一输入的手动中转可指向本次刷新的节点。只跟随原来唯一且已确认匹配的目标。

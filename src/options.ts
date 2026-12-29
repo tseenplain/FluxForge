@@ -1,6 +1,8 @@
 import ipaddr from 'ipaddr.js'
 
 export type Processing = {
+  field?: string
+  variables?: string
   pattern?: string
   replace?: string
   prefix?: string
@@ -20,6 +22,32 @@ export type Processing = {
 }
 export type Globals = { dns?: Processing; basic?: Processing }
 
+// 按客户端保存模板的扩展字段，生成器负责的核心字段只能由对应单元产生。
+export function extensionFields(extensions: Record<string, unknown> | undefined, format: string) {
+  const fields = extensions?.[format]
+  if (fields === undefined) return {}
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw Error('扩展配置须为对象')
+  const reserved = [
+    'proxies',
+    'outbounds',
+    'proxy-groups',
+    'rules',
+    'route',
+    'rule-providers',
+    'dns',
+    'log',
+    'inbounds',
+    'mixed-port',
+    'allow-lan',
+    'mode',
+    'log-level',
+    'ipv6',
+  ]
+  const conflict = Object.keys(fields).filter((k) => reserved.includes(k))
+  if (conflict.length) throw Error('请使用对应单元配置 · ' + conflict.join('、'))
+  return fields as Record<string, unknown>
+}
+
 export function validProcessing(value: Processing) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   return Object.entries(value).every(([key, v]) => {
@@ -30,6 +58,8 @@ export function validProcessing(value: Processing) {
     return (
       [
         'pattern',
+        'field',
+        'variables',
         'replace',
         'prefix',
         'suffix',

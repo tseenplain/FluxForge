@@ -13,6 +13,8 @@ import {
   type Rule,
 } from './rules'
 import './rules.css'
+import { RuleShelf } from './RuleShelf'
+import { addRules } from './ruleLibrary'
 
 const blank = (): Rule => ({ type: 'DOMAIN-SUFFIX', value: '', target: 'DIRECT' })
 const typeLabels = {
@@ -124,12 +126,19 @@ function RuleDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [rows, setRows] = useState<Rule[]>(() => (initial.length ? initial : [blank()]))
+  const [browse, setBrowse] = useState(false)
   const [active, setActive] = useState(0)
   const [text, setText] = useState<string>()
   const groups = parent?.groups.map((g) => g.name) ?? []
   const nodes = parent ? nodeNames(parent.after, parent.groups, true) : []
   const targets = ['DIRECT', 'REJECT', ...groups, ...nodes]
   const batch = text === undefined ? undefined : readBatch(text)
+  if (batch)
+    for (const r of batch.rows)
+      if (r.type === 'RULE-SET') {
+        const prior = rows.find((old) => old.type === r.type && old.value === r.value)
+        if (prior?.remote) r.remote = prior.remote
+      }
   const current = batch?.rows ?? rows
   const problem = batch?.error || ruleIssue(current, targets)
   const untouched = !initial.length && !batch && rows.length === 1 && ruleLine(rows[0]) === ruleLine(blank())
@@ -139,7 +148,13 @@ function RuleDialog({
     return () => el.close()
   }, [])
   const change = (i: number, patch: Partial<Rule>) =>
-    setRows(rows.map((r, j) => (i === j ? { ...r, ...patch } : r)))
+    setRows(
+      rows.map((r, j) =>
+        i === j
+          ? { ...r, ...patch, ...(patch.type && patch.type !== r.type ? { remote: undefined } : {}) }
+          : r,
+      ),
+    )
   function move(from: number, to: number) {
     if (from === to || !rows[from] || !rows[to]) return
     const next = rows.slice()
@@ -172,8 +187,13 @@ function RuleDialog({
       </div>
       <p>从上到下匹配，命中第一条后停止。拖动手柄调整优先级。</p>
       <div className="ruleToolbar">
+        {!batch && (
+          <button aria-pressed={browse} onClick={() => setBrowse(!browse)}>
+            规则库
+          </button>
+        )}
         <button
-          aria-pressed={!batch}
+          aria-pressed={!batch && !browse}
           disabled={!!batch?.error}
           onClick={() => {
             if (batch) {
@@ -181,6 +201,7 @@ function RuleDialog({
               setActive(0)
               setText(undefined)
             }
+            setBrowse(false)
           }}
         >
           可视化
@@ -188,19 +209,30 @@ function RuleDialog({
         <button
           aria-pressed={!!batch}
           onClick={() => {
+            setBrowse(false)
             if (!batch) setText(untouched ? '' : rows.map(ruleLine).join('\n'))
           }}
         >
           批量编辑
         </button>
-        {!batch && (
+        {!batch && !browse && (
           <button onClick={add}>
             <Plus />
             添加一条
           </button>
         )}
       </div>
-      {batch ? (
+      {browse ? (
+        <RuleShelf
+          targets={targets}
+          apply={(items) => {
+            const next = addRules(untouched ? [] : rows, items, targets)
+            setRows(next)
+            setActive(0)
+            setBrowse(false)
+          }}
+        />
+      ) : batch ? (
         <>
           <textarea
             aria-label="批量规则"
@@ -324,6 +356,47 @@ function RuleDialog({
                       )}
                     </select>
                   </label>
+                  {r.remote && (
+                    <>
+                      <label>
+                        远程规则 URL
+                        <input
+                          value={r.remote.url}
+                          onChange={(e) => change(i, { remote: { ...r.remote!, url: e.target.value } })}
+                        />
+                      </label>
+                      <label>
+                        更新秒数
+                        <input
+                          type="number"
+                          min={60}
+                          max={604800}
+                          value={r.remote.interval}
+                          onChange={(e) =>
+                            change(i, { remote: { ...r.remote!, interval: Number(e.target.value) } })
+                          }
+                        />
+                      </label>
+                      <label>
+                        规则格式
+                        <select
+                          value={r.remote.behavior}
+                          onChange={(e) =>
+                            change(i, {
+                              remote: {
+                                ...r.remote!,
+                                behavior: e.target.value as NonNullable<Rule['remote']>['behavior'],
+                              },
+                            })
+                          }
+                        >
+                          <option>domain</option>
+                          <option>ipcidr</option>
+                          <option>classical</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                   {canSkipResolve(r.type) && (
                     <label className="noResolve">
                       <input
@@ -340,7 +413,7 @@ function RuleDialog({
           ))}
         </div>
       )}
-      {!untouched && problem && <p role="alert">{problem}</p>}
+      {!browse && !untouched && problem && <p role="alert">{problem}</p>}
       <footer>
         <span>
           已启用 {current.filter((r) => !r.disabled).length} / {current.length} 条
@@ -348,7 +421,7 @@ function RuleDialog({
         <button className="action" onClick={close}>
           取消
         </button>
-        <button className="action publish" disabled={!!problem} onClick={() => save(current)}>
+        <button className="action publish" disabled={!!problem || browse} onClick={() => save(current)}>
           <Check />
           应用规则
         </button>

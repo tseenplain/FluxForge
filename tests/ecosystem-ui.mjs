@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+import { mkdir } from 'node:fs/promises'
+import { initial } from '../src/model.ts'
+await mkdir('.test-results', { recursive: true })
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'msedge', headless: true })
+const server = await createServer({ server: { host: '127.0.0.1', port: 5191, strictPort: true } })
+try {
+  await server.listen()
+  const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(9000)
+  page.setDefaultNavigationTimeout(30000)
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const hub = page.locator('.hub')
+  const open = () => click('模板与规则')
+  const file = page.locator('.filePreview pre')
+  let failOnce = true
+  await page.route('**/api/v1/import', async (route) => {
+    const url = route.request().postDataJSON().url
+    if (!url.endsWith('/template') && failOnce) {
+      failOnce = false
+      return route.fulfill({ status: 422, contentType: 'text/plain', body: '测试规则源暂不可用' })
+    }
+    const body = url.endsWith('/template')
+      ? JSON.stringify({ ...initial(), title: '云端模板', future: { abc: 1 } })
+      : "payload:\n  - '+.one.test'\n  - 'two.test'"
+    await route.fulfill({ status: 200, contentType: 'text/plain', body })
+  })
+  await page.goto(server.resolvedUrls.local[0])
+  await open()
+  await page.screenshot({ path: '.test-results/quick-mode.png' })
+  await hub.locator('textarea').first().fill('trojan://private@a.example.com:443#HK')
+  await click('生成并打开工程')
+  await hub.waitFor({ state: 'detached' })
+  await click('输出文件')
+  assert.match(await file.textContent(), /a.example.com/)
+  await open()
+  await click('模板库')
+  await click('取当前工程')
+  await hub.getByLabel('模板名', { exact: true }).fill('本地模板')
+  await click('另存模板')
+  await hub.locator('[role=status]').filter({ hasText: '已保存' }).waitFor()
+  assert.doesNotMatch(
+    await page.evaluate(() => localStorage.getItem('fluxforge.templates.v1')),
+    /private|a.example.com/,
+  )
+  await click('YAML')
+  const code = hub.getByLabel('模板源码')
+  await code.fill((await code.inputValue()) + '\nx-custom: 99\n')
+  await click('发布新版')
+  await hub.locator('[role=status]').filter({ hasText: 'v2' }).waitFor()
+  for (const format of ['YAML', 'JSON']) {
+    const download = page.waitForEvent('download')
+    await click('导出 ' + format)
+    const path = '.test-results/template-roundtrip.' + format.toLowerCase()
+    await (await download).saveAs(path)
+    await code.fill('{}')
+    await hub.locator('input[type=file]').setInputFiles(path)
+    await hub.locator('[role=status]').filter({ hasText: '已读取' }).waitFor()
+    assert.equal(JSON.parse(await code.inputValue())['x-custom'], 99)
+  }
+  await hub.getByLabel('模板版本').selectOption('1')
+  await click('回滚到 v1')
+  await hub.locator('[role=status]').filter({ hasText: 'v3' }).waitFor()
+  await hub.getByPlaceholder('远程模板 URL').fill('https://example.test/template')
+  await click('读取模板')
+  await hub.locator('[role=status]').filter({ hasText: '已读取' }).waitFor()
+  assert.match(await code.inputValue(), /future/)
+  await click('另存模板')
+  await page.screenshot({ path: '.test-results/template-hub.png' })
+  await hub.locator('aside button').filter({ hasText: '地区编号' }).click()
+  await click('插入选定版本为子工作流')
+  await hub.waitFor({ state: 'detached' })
+  await click('输出文件')
+  assert.match(await file.textContent(), /#01/)
+  await open()
+  await click('规则库')
+  await hub.getByPlaceholder('搜索名称、域名或规则集').fill('GitHub')
+  await hub.locator('.shelfGrid button').first().click()
+  await hub.waitFor({ state: 'detached' })
+  await click('输出文件')
+  assert.match(await file.textContent(), /github.com/)
+  await open()
+  await click('规则库')
+  await hub.getByLabel('规则分类').selectOption('在线规则集')
+  await click('在线读取')
+  await hub.getByRole('alert').filter({ hasText: '测试规则源暂不可用' }).waitFor()
+  await click('在线读取')
+  await hub.locator('.remoteRows input').first().check()
+  await page.screenshot({ path: '.test-results/online-rules.png' })
+  await click('添加所选 1 条')
+  await hub.waitFor({ state: 'detached' })
+  await click('输出文件')
+  assert.match(await file.textContent(), /one.test/)
+  await page.reload()
+  await click('输出文件')
+  assert.match(await file.textContent(), /#01/)
+  assert.match(await file.textContent(), /one.test/)
+  await open()
+  await click('规则库')
+  await hub.getByLabel('规则分类').selectOption('在线规则集')
+  await click('引用远程规则集')
+  await hub.waitFor({ state: 'detached' })
+  await click('输出文件')
+  assert.match(await file.textContent(), /rule-providers/)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open()
+  await click('模板库')
+  assert.ok(await hub.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await page.screenshot({ path: '.test-results/templates-mobile.png' })
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS quick mode, YAML/JSON roundtrip, versions, remote template, rollback, subflow, rules, retry, output and reload',
+  )
+} finally {
+  await server.close()
+  await browser.close()
+}

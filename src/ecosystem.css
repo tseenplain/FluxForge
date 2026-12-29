@@ -1,0 +1,257 @@
+.workflowImport.hub {
+  width: min(950px, 96vw);
+  padding: 22px 26px;
+}
+.hub h2,
+.hubActions,
+.shelfFilters,
+.hubGrid aside button,
+.hub .templateFile {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.hub h2 svg,
+.hubGrid aside svg {
+  color: var(--focus);
+  flex: none;
+}
+.hub fieldset,
+.shelf fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.hub .importModes {
+  margin: 14px 0;
+}
+.hubGrid {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 22px;
+}
+.hubGrid aside {
+  border-right: 1px solid var(--border);
+  padding-right: 14px;
+  overflow: auto;
+  max-height: 62vh;
+}
+.hubGrid aside button {
+  justify-content: flex-start;
+  text-align: left;
+  width: 100%;
+  padding: 10px;
+  line-height: 1.45;
+  margin: 4px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.hubGrid aside small,
+.shelfGrid small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.hubGrid aside button[aria-pressed='true'],
+.shelfGrid button[aria-pressed='true'] {
+  background: var(--light);
+  color: var(--focus);
+}
+.hubGrid section > label {
+  margin: 12px 0;
+}
+.hubGrid textarea {
+  height: 80px;
+}
+.hubGrid .templateCode {
+  font-family: Consolas, monospace;
+  height: 200px;
+  white-space: pre;
+  overflow: auto;
+}
+.hub select,
+.shelf select {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px;
+}
+.hub label select,
+.shelf label select {
+  margin-top: 6px;
+  width: 100%;
+}
+.hubActions,
+.shelfFilters {
+  flex-wrap: wrap;
+  margin: 10px 0;
+  align-items: flex-end;
+}
+.hubActions > input,
+.shelfFilters > input,
+.hubActions > label:not(.templateFile),
+.shelfFilters label {
+  flex: 1;
+  min-width: 130px;
+}
+.hubActions strong {
+  margin-right: auto;
+  align-self: center;
+}
+.hubActions button,
+.hub .templateFile {
+  padding: 7px 9px;
+  gap: 5px;
+  min-height: 34px;
+  cursor: pointer;
+}
+.hub .templateFile {
+  position: relative;
+  overflow: hidden;
+}
+.hub .templateFile input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.hubSteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hubSteps span {
+  padding: 5px 9px;
+  background: var(--soft);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.hub [role='status'] {
+  color: var(--focus);
+}
+.hub [role='alert'],
+.hub [role='status'] {
+  position: sticky;
+  bottom: 0;
+  padding: 9px;
+  background: var(--surface);
+}
+.shelf {
+  max-height: 60vh;
+  overflow: auto;
+  padding-right: 4px;
+  min-height: 140px;
+}
+.shelfGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+  gap: 8px;
+  max-height: 225px;
+  overflow: auto;
+}
+.shelfGrid button {
+  display: block;
+  text-align: left;
+  padding: 11px;
+  background: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.shelfGrid button:hover {
+  border-color: var(--focus);
+}
+.shelfGrid button span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--sub);
+}
+.shelfGrid strong,
+.shelfGrid small {
+  margin-bottom: 4px;
+}
+.remoteBox,
+.extensionPanel {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.remoteBox summary,
+.extensionPanel summary {
+  cursor: pointer;
+  color: var(--focus);
+}
+.remoteBox summary {
+  margin-bottom: 10px;
+}
+.remoteRows {
+  max-height: 165px;
+  overflow: auto;
+}
+.remoteRows label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px;
+  overflow-wrap: anywhere;
+}
+.remoteRows input[type='checkbox'] {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin: 0 6px 0 0;
+}
+@media (max-width: 1350px) {
+  header .saved {
+    display: none;
+  }
+}
+@media (max-width: 1140px) {
+  header .importFlow span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .workflowImport.hub {
+    padding: 15px;
+  }
+  .hubGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .hubGrid aside {
+    display: flex;
+    overflow-x: auto;
+    align-items: center;
+    padding: 0;
+    border: none;
+  }
+  .hubGrid aside input {
+    min-width: 100px;
+  }
+  .hubGrid aside button {
+    min-width: 115px;
+    flex: none;
+    width: auto;
+    padding: 7px;
+  }
+  .shelfGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ruleToolbar {
+    flex-wrap: wrap;
+  }
+  .hubActions button {
+    white-space: normal;
+  }
+}

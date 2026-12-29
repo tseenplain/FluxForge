@@ -18,7 +18,8 @@ import {
   upgradeDnsCard,
 } from './editor'
 import type { Plan } from './workflowImport'
-import { clean, type ProjectTemplate } from './model'
+import { clean, restore, type Draft, type ProjectTemplate } from './model'
+import { library, resolveLive } from './templates'
 import { loadedText, parsedSource, followRelays, type Loaded } from './sourceState'
 import { Invalid, limit, parseSource, subscriptionAddress, type RowEdit } from './codec'
 import {
@@ -63,11 +64,15 @@ window.addEventListener('storage', (event) => {
     if (event.key.startsWith('fluxforge.editor.v1')) void persistSources(event.key, new Map())
   }
 })
-export function manageProject(action: 'create' | 'delete', value: string,template:ProjectTemplate='simple') {
+export function manageProject(
+  action: 'create' | 'delete',
+  value: string,
+  template: ProjectTemplate = 'simple',
+) {
   if (get().running || [...get().sources.values()].some((source) => source.busy))
     return '请等待当前运行或导入完成'
   try {
-    if (action === 'create') createProject(value,template)
+    if (action === 'create') createProject(value, template)
     else {
       deleteProject(value)
       inactive.delete(value)
@@ -89,13 +94,45 @@ export function importWorkflow(plan: Plan, text: string) {
   if (plan.skipped || get().running || [...get().sources.values()].some((s) => s.busy)) return false
   const id = newWorkspaceId()
   if (plan.source) {
-    loadedText.set(plan.source, { text, workflow: true, edits: [], importedDns:plan.source.importedDns })
+    loadedText.set(plan.source, { text, workflow: true, edits: [], importedDns: plan.source.importedDns })
     inactive.set(id, new Map([['input', plan.source]]))
   }
   openWorkspace(id, plan.draft)
   void persistSources(id, get().sources)
   current().show('已创建工作流 · ' + plan.draft.title)
   return true
+}
+// 快捷模式先完整试算，只有全部输入可用才创建新工程，原工程不受影响。
+export async function startTemplate(draft: Draft, values: Record<string, string>, signal: AbortSignal) {
+  const state = current()
+  if (get().running || [...get().sources.values()].some((s) => s.busy)) throw Error('请等待运行或导入完成')
+  const next = resolveLive(restore(JSON.stringify(draft)), library())
+  const sources: Sources = new Map()
+  const inputs = next.nodes.filter((n) => n.data.kind === 'input')
+  const quick = inputs.some((n) => values[n.id]?.trim())
+  if (quick) {
+    if (inputs.some((n) => !values[n.id]?.trim())) throw Error('请填写全部节点输入，或全部留空仅创建画布')
+    for (const n of inputs) {
+      const value = values[n.id].trim()
+      const remote = /^https?:\/\/\S+$/i.test(value)
+      const mode = remote ? '订阅链接' : '节点文本'
+      const text = await readInput(mode, value, undefined, signal)
+      n.data.option = mode
+      const workflow = next.nodes.some((unit) => groupItems(unit.data).some((item) => item.group.origin))
+      const keepDns = !!n.data.dnsLinked
+      sources.set(n.id, parsedSource(mode, value, text, workflow || keepDns, keepDns))
+    }
+    const results = simulate(next, sources)
+    const failed = next.nodes.find((n) => results.get(n.id)?.issue)
+    if (failed) throw Error(failed.data.name + ' · ' + results.get(failed.id)!.issue)
+  }
+  if (signal.aborted || state.workspace !== current().workspace) return
+  const id = newWorkspaceId()
+  localStorage.setItem(id, JSON.stringify(next))
+  inactive.set(id, sources)
+  openWorkspace(id, next)
+  await persistSources(id, sources)
+  current().show(quick ? '已生成配置，可在输出文件中下载' : '已从模板创建独立工程')
 }
 function calculate(target?: string, force = false) {
   const { sources, paused } = get()
@@ -246,7 +283,7 @@ export async function restoreProjects() {
         }
         const base = parsedSource(mode, raw, text ?? raw, workflow)
         base.importedDns = entry.importedDns
-        if (entry.importedDns) upgradeDnsCard(workspace,id)
+        if (entry.importedDns) upgradeDnsCard(workspace, id)
         // 旧会话以当时的显示名称排序，迁移后保留原排序键。
         const previous = new Map(entry.edits)
         const legacyNames =
@@ -257,7 +294,7 @@ export async function restoreProjects() {
             : undefined
         const metadata: Loaded = {
           ...loadedText.get(base)!,
-          importedDns:entry.importedDns,
+          importedDns: entry.importedDns,
           edits: entry.edits ?? [],
           kept: entry.kept,
           added: entry.added,
@@ -548,6 +585,8 @@ export async function run() {
   if (get().running) return
   set({ running: true })
   try {
+    const live = resolveLive(current(), library())
+    if (live !== current()) useEditor.setState({ nodes: live.nodes })
     const { nodes } = current()
     const pending = nodes.filter(
       (n) => n.data.kind === 'input' && !n.data.option.startsWith('示例') && !get().sources.get(n.id)?.rows,
@@ -563,6 +602,8 @@ export async function run() {
           ? '运行完成 · ' + count + ' 个输出节点'
           : '部分输出未就绪，请查看运行日志',
     )
+  } catch (e) {
+    current().show(e instanceof Error ? e.message : '运行失败')
   } finally {
     set({ running: false })
   }
@@ -583,5 +624,9 @@ export function download(id: string) {
   a.download = outputName(node.data.option)
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
-  current().show(result.dnsNotes?.length ? result.dnsNotes.join('；') : '已生成 ' + result.after.length + ' 条配置，请妥善保管文件')
+  current().show(
+    result.dnsNotes?.length
+      ? result.dnsNotes.join('；')
+      : '已生成 ' + result.after.length + ' 条配置，请妥善保管文件',
+  )
 }

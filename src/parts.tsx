@@ -1,6 +1,7 @@
 import { groupItems, groupPatch, rowId, stepName, type GroupItem } from './groupLayout'
 import './groupList.css'
 import { RulePanel } from './RuleEditor'
+import { SubflowPanel,ExtensionPanel } from './TemplatePanels'
 import { ProcessingPanel } from './ProcessingPanel'
 import { ruleLine } from './rules'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
@@ -66,6 +67,8 @@ const icons = {
   dedupe: Layers,
   filter: Filter,
   chain: Link2,
+  subflow: Layers,
+  condition: Route,
   dns: Server,
   basic: SlidersHorizontal,
   rename: TextCursorInput,
@@ -166,7 +169,8 @@ export function Card({ data, id }: NodeProps<Step>) {
             <div className="config">
               <span>{spec.field}</span>
               <b>
-                {kind === 'chain' && option === '设置中转'
+                {kind === 'subflow' && data.flow && option!=='停用' ? data.flow.draft.title+' · v'+data.flow.version :
+                kind === 'chain' && option === '设置中转'
                   ? data.processing?.targetKey
                     ? res.after[previewKeys(res.after, res.sourceIds).indexOf(data.processing.targetKey)]?.name ?? '目标缺失'
                     : data.processing?.target || '未指定'
@@ -786,8 +790,10 @@ export function Inspector({ node }: { node: Step }) {
           </details>
         </div>
       ))}
-      {['chain','rename','filter','basic','dns'].includes(kind) && option!=='沿用原配置' &&
+      {['chain','rename','filter','basic','dns','condition'].includes(kind) && option!=='沿用原配置' &&
         <ProcessingPanel node={node} parent={incoming && results.get(incoming.source)} />}
+      {kind==='subflow'&&<SubflowPanel node={node}/>}
+      {kind==='output'&&<ExtensionPanel key={option} node={node}/>}
       {kind === 'rule' && (
         <RulePanel
           rules={node.data.rules ?? []}

@@ -1,5 +1,7 @@
 import { dnsOutput, type ImportedDns } from './importedDns.ts'
 import { groupItems, rowId } from './groupLayout.ts'
+import { expandFlows } from './subflows.ts'
+import { extensionFields } from './options.ts'
 import { expression, globalOptions, type Globals } from './options.ts'
 import { arrangeMembers, previewKeys, ranked, sortNames } from './groups.ts'
 import { groupIssue, inheritGroups, makeGroup, type Group, type Strategy } from './groups.ts'
@@ -42,6 +44,7 @@ const records = Array.from({ length: 24 }, (_, i) => {
 })
 export type Row = (typeof records)[number] & { dialer?: string }
 export type Result = {
+  extensions?: Record<string, unknown>
   dnsNotes?: string[]
   globals?: Globals
   rules: Rule[]
@@ -236,6 +239,7 @@ export function exportFile(result: Result, format: string) {
     ruleSources.get(result),
     result.globals,
     dnsSources.get(result)?.[0],
+    result.extensions,
   )
 }
 
@@ -300,12 +304,38 @@ function processRows(data: Step['data'], rows: Row[], ids: string[], groups: Gro
     }
   }
   let index = 0
+  const variables = new Map<string, string>()
+  for (const line of (p.variables ?? '').split('\n')) {
+    if (!line.trim()) continue
+    const pos = line.indexOf('=')
+    const key = line.slice(0, pos).trim()
+    if (pos < 1 || !/^[\w.-]+$/.test(key)) throw Error('变量请按 名称=值 每行一项填写')
+    variables.set(key, line.slice(pos + 1).trim())
+  }
   const names = rows.map((r, i) => {
     if (data.kind !== 'rename' || (selected && !selected.has(keys[i])) || (pattern && !pattern.test(r.name)))
       return r.name
     const name = replacement ? r.name.replace(replacement, p.replace ?? '') : r.name
     const number = String(++index).padStart(2, '0')
-    const value = ((p.prefix ?? '') + name + (p.suffix ?? '')).replaceAll('{n}', number).trim()
+    function interpolate(text: string) {
+      const fields = new Map([
+        ...variables,
+        ['name', r.name],
+        ['region', r.region],
+        ['protocol', r.protocol],
+        ['index', number],
+      ] as [string, string][])
+      return text.replace(/\{\{([\w.-]+)\}\}|\{n\}/g, (_, key) => {
+        if (!key) return number
+        if (!fields.has(key)) throw Error('未定义变量 · ' + key)
+        return fields.get(key)!
+      })
+    }
+    const value = (
+      interpolate(p.prefix ?? '') +
+      (replacement ? interpolate(name) : name) +
+      interpolate(p.suffix ?? '')
+    ).trim()
     if (!value || value.length > 128 || /[\x00-\x1f]/.test(value))
       throw Error('重命名后名称须为 1–128 个有效字符')
     return value
@@ -361,12 +391,13 @@ export type Results = Map<string, Result>
 
 // Cache one entry per graph node. Position, selection and viewport never affect data.
 export function simulate(
-  { nodes, edges }: Graph,
+  graph: Graph,
   sources: Sources = new Map(),
   cache: Cache = new Map(),
   target?: string,
   paused = false,
 ): Results {
+  const { nodes, edges, errors } = expandFlows(graph)
   const memo: Results = new Map()
   const index = new Map(nodes.map((n) => [n.id, n]))
   for (const id of cache.keys()) if (!index.has(id)) cache.delete(id)
@@ -393,6 +424,9 @@ export function simulate(
       n.data.preview,
       n.data.processing,
       n.data.dnsLinked,
+      n.data.flow,
+      n.data.extensions,
+      errors.get(n.id),
     ])
     const prev = cache.get(n.id)
     if (
@@ -428,6 +462,7 @@ export function simulate(
     let order = before.map((_, i) => i)
     const positions: number[] = []
     let issue = parents.some((p) => p.issue) ? '上游未就绪' : !parents.length ? '等待连接' : ''
+    if (kind === 'subflow') issue = errors.get(n.id) || parents.find((p) => p.issue)?.issue || issue
     if (kind === 'input') {
       if (sample) {
         issue = ''
@@ -457,6 +492,32 @@ export function simulate(
         seen.set(key, seen.size)
         return true
       })
+    } else if (kind === 'condition' && option !== '停用') {
+      try {
+        const settings = n.data.processing ?? {}
+        const pattern = expression(settings)
+        const field = settings.field ?? 'name'
+        if (field === 'count' && !/^\d+$/.test(settings.pattern ?? '')) throw Error('请填写节点数量阈值')
+        order = order.filter((i) => {
+          const row = before[i]
+          const hit =
+            field === 'count'
+              ? before.length >= Number(settings.pattern)
+              : !pattern ||
+                pattern.test(
+                  field === 'protocol'
+                    ? row.protocol
+                    : field === 'region'
+                      ? row.region
+                      : field === 'server'
+                        ? row.server
+                        : row.name,
+                )
+          return option === '匹配' ? hit : !hit
+        })
+      } catch (e) {
+        issue = (e as Error).message
+      }
     } else if (kind === 'filter') {
       try {
         const pattern = expression(n.data.processing ?? {})
@@ -605,6 +666,22 @@ export function simulate(
       }
     }
     if (kind === 'rule' && option === '启用') rules.push(...(n.data.rules ?? []).filter((r) => !r.disabled))
+    for (const r of rules) {
+      if (!r.remote || r.type !== 'RULE-SET') continue
+      const definition = { type: 'http', ...r.remote }
+      if (
+        Object.hasOwn(providers, r.value) &&
+        JSON.stringify(providers[r.value]) !== JSON.stringify(definition)
+      )
+        providers[r.value] = null
+      else providers[r.value] = definition
+    }
+    if (!issue && kind === 'output')
+      try {
+        extensionFields(n.data.extensions, option)
+      } catch (e) {
+        issue = (e as Error).message
+      }
     // 旧发布快照没有画布卡片，继续沿用当时的 DNS。新工程只在原配置单元所在分支激活。
     let dns =
       input?.importedDns && !n.data.dnsLinked
@@ -661,6 +738,7 @@ export function simulate(
     }
     if (issue) after = []
     const res = {
+      extensions: n.data.extensions,
       dnsNotes,
       globals,
       rules,

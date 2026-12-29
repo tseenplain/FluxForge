@@ -96,7 +96,9 @@ export function ProcessingPanel({ node, parent }: { node: Step; parent?: Result 
             onChange={(e) => change({ policy: e.target.value })}
           />
         </label>
-        <p>每行一个 IP 地址。Mihomo 还支持 https:// 和 tls:// 地址。在「DNS 预览」中切换输出可核对最终配置。</p>
+        <p>
+          每行一个 IP 地址。Mihomo 还支持 https:// 和 tls:// 地址。在「DNS 预览」中切换输出可核对最终配置。
+        </p>
       </>
     )
   const rows = parent?.after ?? []
@@ -142,8 +144,27 @@ export function ProcessingPanel({ node, parent }: { node: Step; parent?: Result 
           <p>{p.target ? '前置节点及前置组依赖的成员自动跳过。' : '未选目标时保留原中转设置。'}</p>
         </>
       )}
-      {field('pattern', '名称正则', '留空匹配全部')}
-      {toggle('ignoreCase', '忽略大小写')}
+      {kind === 'condition' && (
+        <label>
+          判断字段
+          <select value={p.field ?? 'name'} onChange={(e) => change({ field: e.target.value, pattern: '' })}>
+            <option value="name">节点名称</option>
+            <option value="region">地区</option>
+            <option value="protocol">协议</option>
+            <option value="server">服务器</option>
+            <option value="count">整批 · 节点数达到</option>
+          </select>
+        </label>
+      )}
+      {field(
+        'pattern',
+        kind === 'condition' ? (p.field === 'count' ? '数量阈值' : '匹配正则') : '名称正则',
+        p.field === 'count' ? '例如 5' : '留空匹配全部',
+      )}
+      {p.field !== 'count' && toggle('ignoreCase', '忽略大小写')}
+      {kind === 'condition' && (
+        <p>将同一来源连接到两个条件单元，分别保留匹配与不匹配的节点。数量条件针对整批输入。</p>
+      )}
       {kind === 'rename' && (
         <>
           {field('replace', '替换为', '支持 $1 等捕获组，留空删除匹配内容')}
@@ -151,10 +172,23 @@ export function ProcessingPanel({ node, parent }: { node: Step; parent?: Result 
             {field('prefix', '前缀', '例：香港 ')}
             {field('suffix', '后缀', '例：-{n}')}
           </div>
-          <p>按名称正则替换，再添加前后缀。使用 {'{n}'} 从 01 连续编号。修改仅影响当前分支。</p>
+          <label>
+            自定义变量
+            <textarea
+              rows={2}
+              value={p.variables ?? ''}
+              placeholder="brand=示例"
+              maxLength={4096}
+              onChange={(e) => change({ variables: e.target.value })}
+            />
+          </label>
+          <p>
+            替换、前后缀可用 {'{{brand}}、{{region}}、{{protocol}}、{{name}}、{{index}}'}。变量每行一项。
+            {'{n}'} 从 01 连续编号。
+          </p>
         </>
       )}
-      {kind !== 'filter' && (
+      {kind !== 'filter' && kind !== 'condition' && (
         <details className="processScope" open={p.selected !== undefined || undefined}>
           <summary>
             处理范围 ·{' '}
